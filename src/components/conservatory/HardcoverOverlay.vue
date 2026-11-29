@@ -2,7 +2,8 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { useHardcoverSession } from '@/composables/useHardcoverSession'
+
+import { useHardcoverSession, type HardcoverPhase } from '@/composables/useHardcoverSession'
 import { hardcoverAssets } from '@/data/hardcoverAssets'
 import { createHardcoverBook } from '@/lib/book3d/createHardcoverBook'
 import {
@@ -146,15 +147,13 @@ async function openCover() {
       }),
     )
   })
-  if (disposed || hardcover.phase.value !== 'opening') {
+  if (disposed || hardcover.phase.value !== ('opening' as HardcoverPhase)) {
     return
   }
   status.value = ''
   handoff.value = true
   await wait(480)
-  if (disposed || hardcover.phase.value !== 'opening') {
-    return
-  }
+
   hardcover.finishOpening()
 }
 
@@ -331,13 +330,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="overlay"
-    :class="{ handoff }"
-    role="dialog"
-    aria-modal="true"
-    aria-label="典藏精裝書"
-  >
+  <div class="overlay" :class="{ handoff }" role="dialog" aria-modal="true" aria-label="典藏精裝書">
     <canvas ref="canvasRef" class="stage" aria-label="立體精裝書" />
     <div class="chrome">
       <button
