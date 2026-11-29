@@ -1,1 +1,22 @@
 /// <reference types="vite/client" />
+
+declare module 'page-flip' {
+  export class PageFlip {
+    constructor(element: HTMLElement, settings: Record<string, unknown>)
+    loadFromHTML(items: HTMLElement[] | NodeListOf<HTMLElement>): void
+    destroy(): void
+    flipNext(corner?: 'top' | 'bottom'): void
+    flipPrev(corner?: 'top' | 'bottom'): void
+    getCurrentPageIndex(): number
+    getPageCount(): number
+    on(event: string, cb: (e: { data: number | string }) => void): this
+  }
+}
+
+interface ImportMetaEnv {
+  readonly VITE_API_BASE?: string
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv
+}

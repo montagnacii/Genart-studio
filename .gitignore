@@ -37,3 +37,9 @@ __screenshots__/
 
 # Vite
 *.timestamp-*-*.mjs
+
+# Stroke-paint pipeline
+stroke-paint/.venv/
+stroke-paint/output/recordings/
+stroke-paint/output/*.mp4
+stroke-paint/output/*.webm

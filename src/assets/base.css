@@ -20,6 +20,18 @@
   margin: 0;
 }
 
+body.is-conservatory {
+  color: var(--paper-cream);
+  background: var(--bg-void);
+  font-family: Inter, 'Noto Sans TC', sans-serif;
+}
+
+.app-shell.conservatory,
+.app-shell.conservatory .app-main {
+  min-height: 100svh;
+  overflow: hidden;
+}
+
 body {
   min-height: 100vh;
   color: var(--color-text);

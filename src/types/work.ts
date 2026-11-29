@@ -10,5 +10,7 @@ export type Work = {
   tags: string[]
   summary: string
   featured: boolean
+  demoRoute?: string
+  demoLabel?: string
   externalLinks: WorkLink[]
 }
