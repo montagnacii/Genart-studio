@@ -2,6 +2,20 @@ import type { Work } from '@/types/work'
 
 export const works: Work[] = [
   {
+    id: 'stroke-paint',
+    title: '一筆一筆畫出來',
+    image: '/works/stroke-paint-preview.png',
+    tags: ['process', 'generative', 'opencv'],
+    summary:
+      '用 Python 與 OpenCV 把一張圖拆成數萬條筆觸，再在瀏覽器裡嚴格串行逐筆重畫。這是可操作的作品展示，不是靜態預覽。',
+    featured: true,
+    demoRoute: '/lab/stroke-paint',
+    demoLabel: '開啟逐筆繪製',
+    externalLinks: [
+      { label: 'GitHub 專案', url: 'https://github.com/montagnacii/Genart-studio' },
+    ],
+  },
+  {
     id: 'amber-orbit',
     title: 'Amber Orbit',
     image: '/works/amber-orbit.svg',

@@ -32,6 +32,17 @@ const router = createRouter({
       component: () => import('../views/ImageDetailView.vue'),
     },
     {
+      path: '/lab/stroke-paint',
+      name: 'stroke-paint',
+      component: () => import('../views/StrokePaintView.vue'),
+    },
+    {
+      path: '/lab/hardcover-book',
+      name: 'hardcover-book',
+      component: () => import('../views/HardcoverBookView.vue'),
+    },
+
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../views/NotFoundView.vue'),

@@ -1,0 +1,33 @@
+:root {
+  --bg-void: #0f1713;
+  --paper-cream: #f3efe6;
+  --paper-aged: #e6dfd1;
+  --ink-dark: #1e2420;
+  --ink-muted: #5c665e;
+  --botanical-emerald: #2d5a43;
+  --botanical-sage: #7a9a82;
+  --sunlight-gold: #e5b96b;
+  --glass-tint: rgba(243, 239, 230, 0.72);
+  --ease-organic: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --shelf-top: 26%;
+  --shelf-left: 14%;
+  --shelf-width: 72%;
+  --shelf-height: 34%;
+  --desk-top: 66%;
+  --desk-left: 16%;
+  --desk-width: 68%;
+  --desk-height: 30%;
+}
+
+.font-display {
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', 'Times New Roman', serif;
+}
+
+.font-ui {
+  font-family: Inter, 'Noto Sans TC', sans-serif;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}

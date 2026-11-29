@@ -21,6 +21,9 @@ defineProps<{
         :to="{ name: 'gallery', query: { tag } }"
       />
     </div>
+    <RouterLink v-if="work.demoRoute" class="button demo-button" :to="work.demoRoute">
+      {{ work.demoLabel || '開啟功能' }}
+    </RouterLink>
   </article>
 </template>
 
@@ -56,5 +59,12 @@ defineProps<{
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+}
+
+.demo-button {
+  align-self: flex-start;
+  min-height: 2.4rem;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
 }
 </style>

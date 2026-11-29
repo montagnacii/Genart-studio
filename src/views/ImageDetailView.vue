@@ -32,6 +32,9 @@ const work = computed(() => {
     <h2 class="detail-heading">外部連結</h2>
     <ExternalLinkList :links="work.externalLinks" />
     <div class="button-row">
+      <RouterLink v-if="work.demoRoute" class="button" :to="work.demoRoute">
+        {{ work.demoLabel || '開啟功能' }}
+      </RouterLink>
       <RouterLink class="button button-secondary" to="/gallery">回到 Gallery</RouterLink>
     </div>
   </article>

@@ -22,6 +22,8 @@ function closeMenu() {
       <nav id="site-menu" class="nav-links" :class="{ open: isMenuOpen }">
         <RouterLink to="/about" @click="closeMenu">About</RouterLink>
         <RouterLink to="/gallery" @click="closeMenu">Gallery</RouterLink>
+        <RouterLink to="/lab/stroke-paint" @click="closeMenu">逐筆繪製</RouterLink>
+        <RouterLink to="/lab/hardcover-book" @click="closeMenu">立體精裝</RouterLink>
         <RouterLink
           to="/#contact"
           active-class=""

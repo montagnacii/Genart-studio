@@ -22,7 +22,7 @@ const { isLoggedIn, loginAsMockUser, logout } = useAuth()
   position: fixed;
   right: 1rem;
   bottom: 1rem;
-  z-index: 30;
+  z-index: 70;
   display: grid;
   gap: 0.55rem;
   width: min(16rem, calc(100% - 2rem));

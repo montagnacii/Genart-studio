@@ -1,0 +1,101 @@
+{
+  "width": 1024,
+  "height": 682,
+  "strokes": 71159,
+  "duration": 216.3271,
+  "ground": "#bec3c8",
+  "player": "D:\\Genart-studio\\stroke-paint\\output\\player.html",
+  "input": "D:\\Genart-studio\\stroke-paint\\input\\reference.jpg",
+  "layers": [
+    {
+      "pass": "暗部",
+      "accepted": 172,
+      "rejected": 0,
+      "seconds": 0.24,
+      "mae": 44.05,
+      "width": 85.0
+    },
+    {
+      "pass": "亮部",
+      "accepted": 727,
+      "rejected": 0,
+      "seconds": 1.18,
+      "mae": 16.27,
+      "width": 32.0
+    },
+    {
+      "pass": "鋪墊補塊",
+      "accepted": 208,
+      "rejected": 0,
+      "seconds": 0.07,
+      "mae": 15.55,
+      "width": 16.0,
+      "blocks_left": 0
+    },
+    {
+      "pass": "中筆 8px",
+      "accepted": 8000,
+      "rejected": 10102,
+      "seconds": 1.43,
+      "mae": 8.02,
+      "width": 8.0
+    },
+    {
+      "pass": "中筆 4px",
+      "accepted": 10000,
+      "rejected": 14419,
+      "seconds": 1.86,
+      "mae": 5.84,
+      "width": 4.0
+    },
+    {
+      "pass": "中細筆",
+      "accepted": 20904,
+      "rejected": 18487,
+      "seconds": 3.11,
+      "mae": 4.35,
+      "width": 3.5
+    },
+    {
+      "pass": "銳利收尾",
+      "accepted": 29067,
+      "rejected": 4803,
+      "seconds": 2.93,
+      "mae": 3.34
+    },
+    {
+      "pass": "高光點綴",
+      "accepted": 2081,
+      "rejected": 58,
+      "seconds": 0.18,
+      "mae": 3.24
+    }
+  ],
+  "requestedLayers": 5,
+  "edge_threshold": 28.0,
+  "detail_brush_size": 1.25,
+  "detail_loss_weight": 2.6,
+  "face": [
+    517,
+    113,
+    257,
+    200
+  ],
+  "badgePixels": 1965,
+  "mae": [
+    105.83,
+    44.05,
+    16.27,
+    15.55,
+    8.02,
+    5.84,
+    4.35,
+    3.34,
+    3.24
+  ],
+  "seconds": 10.99,
+  "video": "D:\\Genart-studio\\stroke-paint\\output\\painting.mp4",
+  "encoder": "h264_nvenc",
+  "gpuProfile": "discrete",
+  "gpuRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Ti (0x00002482) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+}

@@ -9,7 +9,7 @@ const featuredWorks = getFeaturedWorks()
   <section class="section">
     <p class="section-kicker">Selected works</p>
     <h2 class="section-title">精選作品</h2>
-    <p class="section-copy">這三件來自同一份作品資料，點進去可看說明、Tag 與外部連結。</p>
+    <p class="section-copy">精選來自同一份作品資料。有可操作展示的作品，會另外放「開啟功能」按鈕。</p>
     <ImageGrid :works="featuredWorks" />
     <div class="button-row"></div>
   </section>

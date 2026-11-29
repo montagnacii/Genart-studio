@@ -11,7 +11,8 @@
         </h1>
         <p>把作品、分類與過程說明放在同一個地方，讓人把時間花在創作與實作，而不是東拼西湊。</p>
         <div class="hero-actions">
-          <RouterLink class="button button-solid-light" to="/gallery">看作品</RouterLink>
+          <RouterLink class="button button-solid-light" to="/lab/stroke-paint">逐筆繪製</RouterLink>
+          <RouterLink class="button liquid-glass" to="/gallery">看作品</RouterLink>
           <RouterLink class="button liquid-glass" to="/about">關於我</RouterLink>
         </div>
       </div>
