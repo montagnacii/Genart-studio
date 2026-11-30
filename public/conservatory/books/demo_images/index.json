@@ -1,0 +1,174 @@
+{
+  "image_base_url": "/conservatory/books/demo_images",
+  "count": 10,
+  "works": [
+    {
+      "file_name": "u1197269228_A_dreamy_Japanese_hallway_Engawa_overlooking_a_bl_87dd9f61-4ae9-44aa-8042-7408cc435b4e_3.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_A_dreamy_Japanese_hallway_Engawa_overlooking_a_bl_87dd9f61-4ae9-44aa-8042-7408cc435b4e_3.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A dreamy Japanese hallway (Engawa) overlooking a blooming cherry blossom tree. Pink flower petals scattered on the wooden floor. Soft, diffused pastel lighting, romantic atmosphere. Miniature photography style, bokeh background, highly detailed paper screen texture. Designed as a backdrop for ball-jointed dolls, high quality, 8k, Ukiyo-e color palette inspiration.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "87dd9f61-4ae9-44aa-8042-7408cc435b4e",
+        "--chaos": "15",
+        "--ar": "9:16",
+        "--stylize": "0",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1197269228_A_high-detail_miniature_Japanese_traditional_Enga_7aaa9555-ad0f-484b-aa36-6381da7c7e65_1.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_A_high-detail_miniature_Japanese_traditional_Enga_7aaa9555-ad0f-484b-aa36-6381da7c7e65_1.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A high-detail miniature Japanese traditional Engawa (wooden veranda), macro photography style, low angle view suited for a 1/3 scale BJD. Bright natural sunlight filtering through maple leaves, creating dappled shadows on the polished dark wood floor. In the background, a lush zen garden with a stone lantern. Soft cinematic lighting, 8k resolution, realistic wood grain texture, hyper-realistic.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "7aaa9555-ad0f-484b-aa36-6381da7c7e65",
+        "--chaos": "5",
+        "--ar": "9:16",
+        "--stylize": "50",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1197269228_A_high-detail_miniature_Japanese_traditional_Enga_7aaa9555-ad0f-484b-aa36-6381da7c7e65_3.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_A_high-detail_miniature_Japanese_traditional_Enga_7aaa9555-ad0f-484b-aa36-6381da7c7e65_3.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A high-detail miniature Japanese traditional Engawa (wooden veranda), macro photography style, low angle view suited for a 1/3 scale BJD. Bright natural sunlight filtering through maple leaves, creating dappled shadows on the polished dark wood floor. In the background, a lush zen garden with a stone lantern. Soft cinematic lighting, 8k resolution, realistic wood grain texture, hyper-realistic.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "7aaa9555-ad0f-484b-aa36-6381da7c7e65",
+        "--chaos": "5",
+        "--ar": "9:16",
+        "--stylize": "50",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1197269228_Cute_cartoon_illustration_style_three_chubby_anim_f8d54886-bf68-4ce1-b9dc-c5a454458ceb_2.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_Cute_cartoon_illustration_style_three_chubby_anim_f8d54886-bf68-4ce1-b9dc-c5a454458ceb_2.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "Cute cartoon illustration style, three chubby animals (round white bear, white cat with blue bow, yellow bunny with long ears) floating in a clear blue swimming pool, sunlight shimmering on the water surface, a small yellow-and-white beach ball in the pool, highly detailed, ultra high resolution, bright and warm summer vibe .",
+      "negative": "",
+      "parameters": {
+        "Job ID": "f8d54886-bf68-4ce1-b9dc-c5a454458ceb",
+        "--chaos": "10",
+        "--ar": "9:16",
+        "--stylize": "150",
+        "--weird": "4",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1197269228_cute_illustration_tangerine_on_a_float_in_a_publi_9a55ff82-9b44-4238-a19e-cd2e17d23350_0.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_cute_illustration_tangerine_on_a_float_in_a_publi_9a55ff82-9b44-4238-a19e-cd2e17d23350_0.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "cute illustration, tangerine on a float in a public pool, children playing around, vibrant summer colors, joyful atmosphere, whimsical style, 4:5 aspect ratio",
+      "negative": "",
+      "parameters": {
+        "Job ID": "9a55ff82-9b44-4238-a19e-cd2e17d23350",
+        "--chaos": "5",
+        "--ar": "9:16",
+        "--stylize": "200",
+        "--weird": "4",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1197269228_Summer_postcard_style_illustration_anime-style_pa_56a666f6-c667-4b21-8321-ad5a9af0b96c_0.png",
+      "imageUrl": "/conservatory/books/demo_images/u1197269228_Summer_postcard_style_illustration_anime-style_pa_56a666f6-c667-4b21-8321-ad5a9af0b96c_0.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "Summer postcard style illustration, anime-style painting, clear blue ocean surface with sunlight reflections, only a symbolic shadow on the water resembling a straw hat with red ribbon, softly distorted by gentle ripples, also fluffy cloud shadows reflected on the sea, no physical hat, no floating object, poetic minimalism, vivid summer colors, watercolor touch, dreamy atmosphere",
+      "negative": "",
+      "parameters": {
+        "Job ID": "56a666f6-c667-4b21-8321-ad5a9af0b96c",
+        "--no": "straw hat, no object, no real item",
+        "--chaos": "5",
+        "--ar": "9:16",
+        "--stylize": "200",
+        "--weird": "8",
+        "--v": "7",
+        "Image Resolution": "816x1456",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1371736252_A_boundless_expanse_of_water_reflects_the_stars_a_502c9ac3-20c5-4f1b-9fba-e08268b26e65_0.png",
+      "imageUrl": "/conservatory/books/demo_images/u1371736252_A_boundless_expanse_of_water_reflects_the_stars_a_502c9ac3-20c5-4f1b-9fba-e08268b26e65_0.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A boundless expanse of water reflects the stars and light. Thousands of translucent, luminous crystals spread out flatly, as if the sea and the universe have merged into one. The night sky is filled with vast nebulae and vortices of light. The stars transform into flowing energy, forming a vast stellar dragon. The dragon exudes a sense of mystery, fantasy, and grandeur. Its deep blue, starry gold, and shimmering white create a high-contrast, dreamy, galactic color scheme.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "502c9ac3-20c5-4f1b-9fba-e08268b26e65",
+        "--chaos": "10",
+        "--ar": "3:4",
+        "--profile": "s4wkm17",
+        "--stylize": "50",
+        "--v": "7",
+        "Image Resolution": "928x1232",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1371736252_A_boundless_expanse_of_water_reflects_the_stars_a_502c9ac3-20c5-4f1b-9fba-e08268b26e65_2.png",
+      "imageUrl": "/conservatory/books/demo_images/u1371736252_A_boundless_expanse_of_water_reflects_the_stars_a_502c9ac3-20c5-4f1b-9fba-e08268b26e65_2.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A boundless expanse of water reflects the stars and light. Thousands of translucent, luminous crystals spread out flatly, as if the sea and the universe have merged into one. The night sky is filled with vast nebulae and vortices of light. The stars transform into flowing energy, forming a vast stellar dragon. The dragon exudes a sense of mystery, fantasy, and grandeur. Its deep blue, starry gold, and shimmering white create a high-contrast, dreamy, galactic color scheme.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "502c9ac3-20c5-4f1b-9fba-e08268b26e65",
+        "--chaos": "10",
+        "--ar": "3:4",
+        "--profile": "s4wkm17",
+        "--stylize": "50",
+        "--v": "7",
+        "Image Resolution": "928x1232",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1371736252_A_stained_glass_window_from_a_medieval_Gothic_chu_82d85a78-556f-45be-93ad-2721c1354249_2.png",
+      "imageUrl": "/conservatory/books/demo_images/u1371736252_A_stained_glass_window_from_a_medieval_Gothic_chu_82d85a78-556f-45be-93ad-2721c1354249_2.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "A stained glass window from a medieval Gothic church depicts a mysterious cosmic scene, including nebulae, constellations, and faint astrological symbols. The colors are mainly deep blue, violet, emerald green, and amber. It is inlaid in a black lead frame, and light penetrates from behind, creating a dreamy and sacred atmosphere. The details are complex, the textures are realistic, and the resolution is high, with film-like lighting and shadows.",
+      "negative": "",
+      "parameters": {
+        "Job ID": "82d85a78-556f-45be-93ad-2721c1354249",
+        "--chaos": "20",
+        "--ar": "3:4",
+        "--profile": "s4wkm17",
+        "--stylize": "50",
+        "--v": "7",
+        "Image Resolution": "928x1232",
+        "Color Mode": "RGB"
+      }
+    },
+    {
+      "file_name": "u1371736252_hyper_realistic_photo_of_a_european_robin_standin_cd4007bc-3dab-48b6-b8ff-3455af55a541_3.png",
+      "imageUrl": "/conservatory/books/demo_images/u1371736252_hyper_realistic_photo_of_a_european_robin_standin_cd4007bc-3dab-48b6-b8ff-3455af55a541_3.png",
+      "source": "Midjourney / Nijijourney",
+      "positive": "hyper realistic photo of a european robin standing proudly on a single bare tree branch in the foreground, large and clearly visible, detailed feathers and warm orange breast. Irish autumn atmosphere with soft natural daylight, shallow depth of field",
+      "negative": "",
+      "parameters": {
+        "Job ID": "cd4007bc-3dab-48b6-b8ff-3455af55a541",
+        "--chaos": "10",
+        "--ar": "3:4",
+        "--profile": "s4wkm17",
+        "--stylize": "150",
+        "--v": "7",
+        "Image Resolution": "928x1232",
+        "Color Mode": "RGB"
+      }
+    }
+  ]
+}

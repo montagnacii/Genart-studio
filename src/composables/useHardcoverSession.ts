@@ -2,25 +2,23 @@ import { computed, ref } from 'vue'
 
 export const SEASONAL_BOOK_ID = 'seasonal-collection'
 
-export type HardcoverPhase = 'idle' | 'presenting' | 'opening' | 'reading'
+/** idle = hall. closed / opening / reading stay on the same 3D book. */
+export type HardcoverPhase = 'idle' | 'closed' | 'opening' | 'reading'
 
 const phase = ref<HardcoverPhase>('idle')
 const skipIntro = ref(false)
 
 export function useHardcoverSession() {
   const isIdle = computed(() => phase.value === 'idle')
-  const showsBookStage = computed(
-    () => phase.value === 'presenting' || phase.value === 'opening',
-  )
-  const showsReader = computed(() => phase.value === 'reading')
+  const showsBookStage = computed(() => phase.value !== 'idle')
 
   function start() {
     skipIntro.value = false
-    phase.value = 'presenting'
+    phase.value = 'closed'
   }
 
   function beginOpening() {
-    if (phase.value !== 'presenting') {
+    if (phase.value !== 'closed') {
       return
     }
     phase.value = 'opening'
@@ -34,11 +32,11 @@ export function useHardcoverSession() {
   }
 
   function closeReader() {
-    if (phase.value !== 'reading') {
+    if (phase.value !== 'reading' && phase.value !== 'opening') {
       return
     }
     skipIntro.value = true
-    phase.value = 'presenting'
+    phase.value = 'closed'
   }
 
   function leaveHardcover() {
@@ -51,7 +49,6 @@ export function useHardcoverSession() {
     skipIntro,
     isIdle,
     showsBookStage,
-    showsReader,
     start,
     beginOpening,
     finishOpening,

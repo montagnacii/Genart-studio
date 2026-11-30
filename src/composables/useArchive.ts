@@ -104,7 +104,11 @@ export function useArchive() {
 
   function closeOverlay() {
     const hardcover = useHardcoverSession()
-    if (hardcover.phase.value === 'reading') {
+    if (hardcover.phase.value !== 'idle') {
+      if (hardcover.phase.value === 'closed') {
+        hardcover.leaveHardcover()
+        return
+      }
       hardcover.closeReader()
       return
     }

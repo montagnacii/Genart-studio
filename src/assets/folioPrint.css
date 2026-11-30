@@ -1,0 +1,321 @@
+.folio-print .folio-page,
+.printed-book .folio-page {
+  box-sizing: border-box;
+  overflow: hidden;
+  color: #1c1712;
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', 'Times New Roman', serif;
+}
+
+.folio-print .folio-paper h1,
+.folio-print .folio-paper h2,
+.folio-print .folio-paper h3,
+.folio-print .folio-paper p,
+.folio-print .folio-paper li,
+.folio-print .folio-paper span,
+.printed-book .folio-paper h1,
+.printed-book .folio-paper h2,
+.printed-book .folio-paper h3,
+.printed-book .folio-paper p,
+.printed-book .folio-paper li,
+.printed-book .folio-paper span {
+  color: #1c1712;
+}
+
+.printed-book .folio-cover {
+  background:
+    radial-gradient(ellipse at 28% 18%, rgba(229, 185, 107, 0.16), transparent 42%),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 3px),
+    linear-gradient(145deg, #5a3b2e 0%, #3a241c 46%, #241610 100%);
+  color: #e5b96b;
+}
+
+.printed-book .cover-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 12% 10%;
+  border: 1px solid rgba(229, 185, 107, 0.28);
+  margin: 7%;
+  text-align: center;
+}
+
+.printed-book .cover-rule,
+.printed-book .cover-place {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.printed-book .folio-cover h1 {
+  margin: 1.2rem 0 0.4rem;
+  font-size: clamp(2.4rem, 6vw, 3.6rem);
+  font-weight: 600;
+  letter-spacing: 0.42em;
+}
+
+.printed-book .cover-en {
+  margin: 0;
+  font-style: italic;
+  letter-spacing: 0.04em;
+}
+
+.printed-book .cover-device {
+  width: 4.2rem;
+  height: 4.2rem;
+  margin: 1.6rem 0;
+  border: 1px solid rgba(229, 185, 107, 0.55);
+  transform: rotate(45deg);
+}
+
+.printed-book .cover-device.faint {
+  opacity: 0.45;
+}
+
+.folio-print .folio-paper,
+.printed-book .folio-paper {
+  background:
+    linear-gradient(90deg, rgba(90, 70, 48, 0.14), transparent 18px),
+    linear-gradient(180deg, #efe6d4, #e7dcc6);
+}
+
+.folio-print .inner,
+.printed-book .inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 9% 10% 11%;
+  box-sizing: border-box;
+}
+
+.folio-print .inner::before,
+.printed-book .inner::before {
+  content: '';
+  position: absolute;
+  inset: 5.5% 6%;
+  border: 1px solid rgba(58, 42, 34, 0.35);
+  pointer-events: none;
+}
+
+.folio-print .inner::after,
+.printed-book .inner::after {
+  content: '';
+  position: absolute;
+  inset: 6.3% 6.8%;
+  border: 1px solid rgba(58, 42, 34, 0.18);
+  pointer-events: none;
+}
+
+.folio-print .running,
+.printed-book .running {
+  margin: 0 0 1rem;
+  color: #6a5a48 !important;
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  text-align: center;
+}
+
+.folio-print .inner p,
+.printed-book .inner p {
+  margin: 0 0 0.85rem;
+  font-size: 0.98rem;
+  line-height: 1.65;
+}
+
+.folio-print .drop::first-letter,
+.printed-book .drop::first-letter {
+  float: left;
+  padding-right: 0.12em;
+  font-size: 2.6rem;
+  line-height: 0.85;
+}
+
+.folio-print .folio-num,
+.printed-book .folio-num {
+  position: absolute;
+  right: 10%;
+  bottom: 6.5%;
+  margin: 0;
+  color: #6a5a48 !important;
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+}
+
+.folio-print .title-page,
+.printed-book .title-page {
+  align-items: center;
+  text-align: center;
+}
+
+.folio-print .title-page h2,
+.printed-book .title-page h2 {
+  margin: 0.4rem 0;
+  font-size: 1.7rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+}
+
+.folio-print .subtitle,
+.folio-print .imprint,
+.folio-print .note,
+.printed-book .subtitle,
+.printed-book .imprint,
+.printed-book .note {
+  color: #5c4e3e !important;
+  font-style: italic;
+}
+
+.folio-print .ornament,
+.printed-book .ornament {
+  width: 3.4rem;
+  height: 0;
+  margin: 1.2rem 0;
+  border-top: 1px solid #3a2a22;
+}
+
+.folio-print .bookplate,
+.printed-book .bookplate {
+  margin: auto;
+  padding: 1.4rem 1.1rem;
+  border: 1px solid rgba(58, 42, 34, 0.45);
+  text-align: center;
+}
+
+.folio-print .latin,
+.printed-book .latin {
+  margin: 0;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+}
+
+.folio-print .owner,
+.printed-book .owner {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 1.35rem;
+  letter-spacing: 0.2em;
+}
+
+.folio-print .contents,
+.printed-book .contents {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folio-print .contents li,
+.printed-book .contents li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin: 0.55rem 0;
+  border-bottom: 1px dotted rgba(58, 42, 34, 0.35);
+}
+
+.folio-print .plate,
+.printed-book .plate {
+  flex: 1;
+  display: grid;
+  margin: 0 0 0.4rem;
+  min-height: 0;
+}
+
+.folio-print .plate-small,
+.printed-book .plate-small {
+  flex: 0 0 42%;
+}
+
+.folio-print .plate-frame,
+.printed-book .plate-frame {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border: 1px solid #3a2a22;
+  background:
+    linear-gradient(#3a2a22, #3a2a22) 12px 12px / calc(100% - 24px) 1px no-repeat,
+    linear-gradient(#3a2a22, #3a2a22) 12px calc(100% - 12px) / calc(100% - 24px) 1px no-repeat,
+    linear-gradient(#3a2a22, #3a2a22) 12px 12px / 1px calc(100% - 24px) no-repeat,
+    linear-gradient(#3a2a22, #3a2a22) calc(100% - 12px) 12px / 1px calc(100% - 24px) no-repeat;
+  text-align: center;
+}
+
+.folio-print .plate-mark,
+.printed-book .plate-mark {
+  display: block;
+  letter-spacing: 0.28em;
+  font-size: 0.78rem;
+}
+
+.folio-print .plate-caption,
+.printed-book .plate-caption {
+  display: block;
+  margin-top: 0.4rem;
+  color: #6a5a48;
+  font-style: italic;
+  font-size: 0.82rem;
+}
+
+.folio-print img.work-plate,
+.printed-book img.work-plate {
+  display: block;
+  max-width: 100%;
+  max-height: 22rem;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.folio-print .field-label,
+.printed-book .field-label {
+  margin: 0.4rem 0 0.15rem;
+  letter-spacing: 0.12em;
+  font-size: 0.72rem;
+  color: #6a5a48;
+}
+
+.folio-print .empty-note,
+.folio-print .error-note,
+.printed-book .empty-note,
+.printed-book .error-note {
+  font-style: italic;
+  color: #7a4a3a;
+}
+
+.folio-print .param-list,
+.printed-book .param-list {
+  margin: 0;
+}
+
+.folio-print .param-row,
+.printed-book .param-row {
+  display: flex;
+  gap: 0.6rem;
+  margin: 0.2rem 0;
+}
+
+.folio-print .param-row dt,
+.printed-book .param-row dt {
+  flex: 0 0 38%;
+  font-weight: 600;
+}
+
+.folio-print .param-row dd,
+.printed-book .param-row dd {
+  margin: 0;
+  flex: 1;
+}
+
+.folio-print .fin,
+.printed-book .fin {
+  margin-top: auto;
+  text-align: center;
+  letter-spacing: 0.4em;
+}
+
+.printed-book .folio-back .cover-panel {
+  justify-content: flex-end;
+}

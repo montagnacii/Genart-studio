@@ -17,7 +17,10 @@ export function motionDuration(ms: number) {
   if (typeof window === 'undefined') {
     return ms
   }
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : ms
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return ms
+  }
+  return Math.round(Math.max(320, ms * 0.28))
 }
 
 export function tween(options: {
@@ -60,20 +63,9 @@ export type CoverRig = {
 }
 
 export function attachCoverHinge(book: THREE.Group): CoverRig | null {
-  const board = hardcoverProportions.board
   const width = hardcoverProportions.width
-  const covers: THREE.Mesh[] = []
-
-  for (const node of book.children) {
-    if (!(node instanceof THREE.Mesh) || !(node.geometry instanceof THREE.BoxGeometry)) {
-      continue
-    }
-    if (Math.abs(node.geometry.parameters.depth - board) < 0.003) {
-      covers.push(node)
-    }
-  }
-
-  const front = covers.find((mesh) => Math.abs(mesh.rotation.y) < 0.05) ?? null
+  const named = book.getObjectByName('front-cover')
+  const front = named instanceof THREE.Mesh ? named : null
   if (!front) {
     return null
   }
@@ -100,7 +92,15 @@ export const presentPose = {
   rotY: 0.32,
 }
 
-export const OPEN_COVER_Y = -1.22
+export const openSpreadPose = {
+  x: -0.12,
+  y: 0.02,
+  z: 0.08,
+  rotY: 0,
+}
+
+/** Cover hinge: flat open so left and right leaves meet at the spine. */
+export const OPEN_COVER_Y = -Math.PI
 
 export function applyPose(
   book: THREE.Group,
