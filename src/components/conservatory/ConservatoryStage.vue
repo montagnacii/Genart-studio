@@ -9,7 +9,6 @@ import AllWorksModal from './AllWorksModal.vue'
 import ArtworkDetailModal from './ArtworkDetailModal.vue'
 import BookReaderModal from './BookReaderModal.vue'
 import HardcoverOverlay from './HardcoverOverlay.vue'
-import PrintedBookReader from './PrintedBookReader.vue'
 import GlassNavbar from './GlassNavbar.vue'
 import LayoutTuner from './LayoutTuner.vue'
 import HotspotCaption from './HotspotCaption.vue'
@@ -52,7 +51,7 @@ onUnmounted(() => {
     :class="{ still: !archive.ambientMotion.value }"
     :style="cssVars"
   >
-    <PanoramaSphere v-if="panoramaSrc && hardcover.phase.value === 'idle'" :src="panoramaSrc" />
+    <PanoramaSphere v-if="panoramaSrc" :src="panoramaSrc" />
     <HotspotCaption v-if="hardcover.phase.value === 'idle'" />
     <div class="veil" aria-hidden="true">
       <div class="grain"></div>
@@ -68,7 +67,6 @@ onUnmounted(() => {
     <LookControls v-if="hardcover.phase.value === 'idle'" />
     <HardcoverOverlay v-if="hardcover.showsBookStage.value" />
     <BookReaderModal />
-    <PrintedBookReader v-if="hardcover.showsReader.value" />
     <ArtworkDetailModal />
     <AllWorksModal />
     <PromptIndexModal />

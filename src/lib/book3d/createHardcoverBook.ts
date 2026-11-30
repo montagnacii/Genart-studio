@@ -113,6 +113,7 @@ export async function createHardcoverBook(
   spineGeo.rotateX(Math.PI / 2)
   spineGeo.translate(0, H / 2, 0)
   const spine = new THREE.Mesh(spineGeo, spineBody)
+  spine.name = 'book-spine'
   spine.castShadow = true
   spine.receiveShadow = true
   group.add(spine)
@@ -141,6 +142,7 @@ export async function createHardcoverBook(
     new THREE.CylinderGeometry(spineR + 0.0006, spineR + 0.0006, H, 28, 1, true, thetaFront, thetaLength),
     spineSkin,
   )
+  spineFace.name = 'book-spine-face'
   spineFace.position.set(spineCx, 0, 0)
   spineFace.renderOrder = 2
   group.add(spineFace)
@@ -149,6 +151,7 @@ export async function createHardcoverBook(
     new THREE.BoxGeometry(W, H, board),
     boardMaterials(textures.frontCover, textures.pageFace, leather, false),
   )
+  front.name = 'front-cover'
   front.position.set(W / 2, 0, coverZ)
   front.castShadow = true
   front.receiveShadow = true
@@ -158,6 +161,7 @@ export async function createHardcoverBook(
     new THREE.BoxGeometry(W, H, board),
     boardMaterials(textures.backCover, textures.pageFace, leather, false),
   )
+  back.name = 'back-cover'
   back.position.set(W / 2, 0, -coverZ)
   back.rotation.y = Math.PI
   back.castShadow = true
@@ -170,6 +174,7 @@ export async function createHardcoverBook(
     new THREE.BoxGeometry(pageW, pageH, thickness),
     paperMaterial(textures.pageFace),
   )
+  pages.name = 'page-stack'
   pages.position.set(pageW / 2 + board * 1.15, 0, 0)
   pages.castShadow = true
   pages.receiveShadow = true
@@ -193,5 +198,5 @@ export async function createHardcoverBook(
     Object.values(textures).forEach((texture) => texture.dispose())
   }
 
-  return { group, dispose }
+  return { group, dispose, pageFace: textures.pageFace }
 }

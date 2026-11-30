@@ -1,42 +1,103 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 
-import { useHardcoverSession, type HardcoverPhase } from '@/composables/useHardcoverSession'
+import { useHardcoverSession } from '@/composables/useHardcoverSession'
+import { type CatalogWork } from '@/data/demoCatalog'
 import { hardcoverAssets } from '@/data/hardcoverAssets'
 import { createHardcoverBook } from '@/lib/book3d/createHardcoverBook'
+import { createFolioRig, type FolioRig } from '@/lib/book3d/createFolioRig'
+import { folioPageCache } from '@/lib/book3d/folioPageCache'
+import { folioMark } from '@/lib/book3d/folioPerf'
 import {
   OPEN_COVER_Y,
   applyPose,
   attachCoverHinge,
   easeOutQuart,
   lerpPose,
+  openSpreadPose,
   presentPose,
   shelfPose,
   tween,
   type CoverRig,
   type TweenHandle,
 } from '@/lib/book3d/hardcoverPresentation'
+import FolioPageSource from './FolioPageSource.vue'
 
 const hardcover = useHardcoverSession()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const rasterRoot = ref<HTMLElement | null>(null)
 const status = ref('自書架取書…')
-const handoff = ref(false)
+const folioText = ref('')
 const readyToOpen = ref(false)
+const catalogWorks = ref<CatalogWork[]>([])
 
 let renderer: THREE.WebGLRenderer | null = null
 let scene: THREE.Scene | null = null
 let camera: THREE.PerspectiveCamera | null = null
-let orbit: OrbitControls | null = null
 let frame = 0
 let resizeObserver: ResizeObserver | null = null
 let disposeBook: (() => void) | null = null
 let book: THREE.Group | null = null
+let previewPivot: THREE.Group | null = null
 let rig: CoverRig | null = null
+let folio: FolioRig | null = null
 let tweens: TweenHandle[] = []
 let pointerDown: { x: number; y: number } | null = null
 let disposed = false
+let busy = false
+const lookClock = new THREE.Clock()
+const lookTarget = { x: 0, y: 0 }
+const lookCurrent = { x: 0, y: 0 }
+const LOOK_YAW = 0.2
+const LOOK_PITCH = 0.11
+const LOOK_SMOOTH = 7.2
+
+function lookEnabled() {
+  if (busy || disposed) {
+    return false
+  }
+  return hardcover.phase.value === 'closed'
+}
+
+function reducedLook() {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function setLookFromEvent(event: PointerEvent) {
+  if (!lookEnabled() || !canvasRef.value || reducedLook()) {
+    lookTarget.x = 0
+    lookTarget.y = 0
+    return
+  }
+  const rect = canvasRef.value.getBoundingClientRect()
+  if (rect.width < 1 || rect.height < 1) {
+    return
+  }
+  const nx = THREE.MathUtils.clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1)
+  const ny = THREE.MathUtils.clamp(-((event.clientY - rect.top) / rect.height) * 2 + 1, -1, 1)
+  lookTarget.x = nx
+  lookTarget.y = ny
+}
+
+function resetLookTarget() {
+  lookTarget.x = 0
+  lookTarget.y = 0
+}
+
+function applyLook(dt: number) {
+  if (!previewPivot) {
+    return
+  }
+  if (!lookEnabled()) {
+    resetLookTarget()
+  }
+  const follow = 1 - Math.exp(-LOOK_SMOOTH * dt)
+  lookCurrent.x = THREE.MathUtils.lerp(lookCurrent.x, lookTarget.x, follow)
+  lookCurrent.y = THREE.MathUtils.lerp(lookCurrent.y, lookTarget.y, follow)
+  previewPivot.rotation.y = lookCurrent.x * LOOK_YAW
+  previewPivot.rotation.x = lookCurrent.y * LOOK_PITCH
+}
 
 function fit() {
   if (!renderer || !camera || !canvasRef.value) {
@@ -58,7 +119,7 @@ function tick() {
   if (!renderer || !scene || !camera) {
     return
   }
-  orbit?.update()
+  applyLook(Math.min(0.05, lookClock.getDelta()))
   renderer.render(scene, camera)
 }
 
@@ -72,17 +133,8 @@ function play(handle: TweenHandle) {
   return handle
 }
 
-function setControlsEnabled(enabled: boolean) {
-  if (!orbit) {
-    return
-  }
-  orbit.enabled = enabled
-}
-
-function wait(ms: number) {
-  return new Promise<void>((resolve) => {
-    window.setTimeout(resolve, ms)
-  })
+function syncFolio() {
+  folioText.value = folio?.label() ?? ''
 }
 
 async function runIntro() {
@@ -94,14 +146,13 @@ async function runIntro() {
     if (rig) {
       rig.hinge.rotation.y = 0
     }
+    folio?.setOpen(false)
     readyToOpen.value = true
-    status.value = '點擊封面開啟'
-    setControlsEnabled(true)
+    status.value = '點擊書本開啟'
     return
   }
 
   applyPose(book, shelfPose)
-  setControlsEnabled(false)
   status.value = '自書架抽出'
   await new Promise<void>((resolve) => {
     play(
@@ -117,44 +168,99 @@ async function runIntro() {
       }),
     )
   })
-  if (disposed || hardcover.phase.value !== 'presenting') {
-    return
-  }
-  readyToOpen.value = true
-  status.value = '點擊封面開啟'
-  setControlsEnabled(true)
 }
 
 async function openCover() {
-  if (!book || !rig || hardcover.phase.value !== 'presenting' || !readyToOpen.value) {
+  const volume = book
+  if (!volume || hardcover.phase.value !== 'closed' || busy || !folio) {
     return
   }
+  busy = true
+  resetLookTarget()
   readyToOpen.value = false
-  setControlsEnabled(false)
   hardcover.beginOpening()
-  status.value = '掀開封面'
-  const hinge = rig.hinge
-  const from = hinge.rotation.y
+  status.value = '開啟書本'
+  folio.showSpread(0)
+  folioPageCache.warmupSpread(0)
+  folioPageCache.warmupSpread(1)
+
+  const fromPose = { ...presentPose }
+  const hinge = rig?.hinge
+  const hingeFrom = hinge?.rotation.y ?? 0
+  let revealed = false
+
+  await new Promise<void>((resolve) => {
+    play(
+      tween({
+        duration: 1180,
+        ease: easeOutQuart,
+        onUpdate: (unit) => {
+          lerpPose(volume, fromPose, openSpreadPose, unit)
+          if (hinge) {
+            hinge.rotation.y = THREE.MathUtils.lerp(hingeFrom, OPEN_COVER_Y, unit)
+          }
+          if (!revealed && unit > 0.55) {
+            revealed = true
+            folio?.setOpen(true)
+          }
+        },
+        onComplete: resolve,
+      }),
+    )
+  })
+  if (disposed) {
+    return
+  }
+  folio?.setOpen(true)
+  syncFolio()
+  hardcover.finishOpening()
+  status.value = '點擊頁面或使用方向鍵翻閱'
+  busy = false
+}
+
+async function closeCover() {
+  const volume = book
+  if (!volume || busy) {
+    return
+  }
+  busy = true
+  resetLookTarget()
+  folio?.setOpen(false)
+  status.value = '闔上書本'
+  const hinge = rig?.hinge
+  const hingeFrom = hinge?.rotation.y ?? OPEN_COVER_Y
+  const fromPose = { ...openSpreadPose }
+
   await new Promise<void>((resolve) => {
     play(
       tween({
         duration: 920,
         ease: easeOutQuart,
         onUpdate: (unit) => {
-          hinge.rotation.y = THREE.MathUtils.lerp(from, OPEN_COVER_Y, unit)
+          lerpPose(volume, fromPose, presentPose, unit)
+          if (hinge) {
+            hinge.rotation.y = THREE.MathUtils.lerp(hingeFrom, 0, unit)
+          }
         },
         onComplete: resolve,
       }),
     )
   })
-  if (disposed || hardcover.phase.value !== ('opening' as HardcoverPhase)) {
+  if (disposed) {
     return
   }
-  status.value = ''
-  handoff.value = true
-  await wait(480)
+  folio?.showSpread(0)
+  readyToOpen.value = true
+  status.value = '點擊書本開啟'
+  busy = false
+}
 
-  hardcover.finishOpening()
+function onPointerMove(event: PointerEvent) {
+  setLookFromEvent(event)
+}
+
+function onPointerLeave() {
+  resetLookTarget()
 }
 
 function onPointerDown(event: PointerEvent) {
@@ -167,10 +273,10 @@ function onPointerDown(event: PointerEvent) {
 function onPointerUp(event: PointerEvent) {
   const start = pointerDown
   pointerDown = null
-  if (!start || !camera || !book || !rig || !canvasRef.value) {
+  if (!start || !camera || !book || !canvasRef.value || busy) {
     return
   }
-  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) {
+  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
     return
   }
   const rect = canvasRef.value.getBoundingClientRect()
@@ -180,9 +286,24 @@ function onPointerUp(event: PointerEvent) {
   )
   const raycaster = new THREE.Raycaster()
   raycaster.setFromCamera(pointer, camera)
-  const hits = raycaster.intersectObject(rig.front, true)
-  if (hits.length) {
+  const hits = raycaster.intersectObject(book, true)
+  if (!hits.length) {
+    return
+  }
+  if (hardcover.phase.value === 'closed') {
     void openCover()
+    return
+  }
+  if (hardcover.phase.value !== 'reading' || !folio || folio.flipping) {
+    return
+  }
+  const side = folio.hitSide(hits[0].point.clone())
+  if (side === 'right') {
+    void folio.flipNext().then(syncFolio)
+    return
+  }
+  if (side === 'left') {
+    void folio.flipPrev().then(syncFolio)
   }
 }
 
@@ -191,27 +312,37 @@ function onKey(event: KeyboardEvent) {
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
     return
   }
-  if (event.key !== 'Escape') {
-    return
-  }
-  if (hardcover.phase.value === 'opening') {
-    return
-  }
-  hardcover.leaveHardcover()
-}
-
-function disposeSceneGraph(root: THREE.Scene) {
-  root.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) {
+  if (event.key === 'Escape') {
+    if (hardcover.phase.value === 'opening' || busy) {
       return
     }
-    node.geometry.dispose()
-    const materials = Array.isArray(node.material) ? node.material : [node.material]
-    for (const material of materials) {
-      material.dispose()
+    if (hardcover.phase.value === 'reading') {
+      hardcover.closeReader()
+      return
     }
-  })
+    hardcover.leaveHardcover()
+    return
+  }
+  if (hardcover.phase.value !== 'reading' || !folio || folio.flipping) {
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    void folio.flipNext().then(syncFolio)
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    void folio.flipPrev().then(syncFolio)
+  }
 }
+
+watch(
+  () => hardcover.phase.value,
+  (next, prev) => {
+    if ((prev === 'reading' || prev === 'opening') && next === 'closed') {
+      void closeCover()
+    }
+  },
+)
 
 onMounted(async () => {
   const canvas = canvasRef.value
@@ -220,13 +351,14 @@ onMounted(async () => {
   }
 
   scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x12100e)
-  scene.fog = new THREE.Fog(0x12100e, 3.8, 8.5)
+  scene.background = null
 
   camera = new THREE.PerspectiveCamera(32, 1, 0.05, 24)
   camera.position.set(0.55, 0.38, 3.55)
+  camera.lookAt(0.05, 0.04, 0)
 
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
+  renderer.setClearColor(0x000000, 0)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.shadowMap.enabled = true
@@ -234,53 +366,32 @@ onMounted(async () => {
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.02
 
-  const hemi = new THREE.HemisphereLight(0xf3efe6, 0x2a1c14, 0.52)
+  const hemi = new THREE.HemisphereLight(0xf3efe6, 0x2a1c14, 0.7)
   scene.add(hemi)
-  const key = new THREE.DirectionalLight(0xffe6c4, 1.28)
+  const key = new THREE.DirectionalLight(0xffe6c4, 1.35)
   key.position.set(2.1, 3.0, 2.6)
   key.castShadow = true
   key.shadow.mapSize.set(1024, 1024)
-  key.shadow.camera.near = 0.5
-  key.shadow.camera.far = 10
-  key.shadow.camera.left = -2
-  key.shadow.camera.right = 2
-  key.shadow.camera.top = 2
-  key.shadow.camera.bottom = -2
   scene.add(key)
   const rim = new THREE.DirectionalLight(0xead2a4, 0.95)
   rim.position.set(-2.8, 1.4, 0.4)
   scene.add(rim)
-  const bounce = new THREE.DirectionalLight(0x6a4c32, 0.32)
-  bounce.position.set(0.15, 2.2, -2.1)
-  scene.add(bounce)
-
-  const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(2.6, 48),
-    new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1, metalness: 0 }),
-  )
-  ground.rotation.x = -Math.PI / 2
-  ground.position.y = -0.82
-  ground.receiveShadow = true
-  scene.add(ground)
-
-  orbit = new OrbitControls(camera, canvas)
-  orbit.enableDamping = true
-  orbit.enablePan = false
-  orbit.target.set(0.05, 0.04, 0)
-  orbit.minDistance = 2.4
-  orbit.maxDistance = 5.2
-  orbit.maxPolarAngle = Math.PI * 0.56
-  orbit.minPolarAngle = Math.PI * 0.32
-  orbit.minAzimuthAngle = -0.55
-  orbit.maxAzimuthAngle = 0.55
-  orbit.enabled = false
 
   window.addEventListener('keydown', onKey)
   canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointerup', onPointerUp)
+  canvas.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointerleave', onPointerLeave)
 
   try {
     const anisotropy = renderer.capabilities.getMaxAnisotropy()
+    folioPageCache.attachRenderer(renderer, anisotropy)
+    const indexTask = folioPageCache.ensureIndex().then((works) => {
+      catalogWorks.value = works
+      folioPageCache.beginDecodeAll()
+      folioMark('catalog works ready', { count: works.length })
+    })
+
     const built = await createHardcoverBook(anisotropy, hardcoverAssets)
     if (disposed) {
       built.dispose()
@@ -288,19 +399,50 @@ onMounted(async () => {
     }
     book = built.group
     disposeBook = built.dispose
+    folioPageCache.bindEndpaper(built.pageFace)
+    renderer.initTexture(built.pageFace)
     rig = attachCoverHinge(book)
-    scene.add(book)
+    previewPivot = new THREE.Group()
+    previewPivot.name = 'book-preview-pivot'
+    previewPivot.add(book)
+    scene.add(previewPivot)
+
+    fit()
+    resizeObserver = new ResizeObserver(fit)
+    resizeObserver.observe(canvas)
+    frame = window.requestAnimationFrame(tick)
+
+    const motion = runIntro()
+
+    await indexTask
+    await nextTick()
+    await folioPageCache.rasterIntro()
+    if (!disposed && !folio && book) {
+      folio = createFolioRig(book, folioPageCache.textures, play, {
+        onSpread: (spread) => folioPageCache.onSpread(spread),
+        beforeFlip: (from, to) => folioPageCache.beforeFlip(from, to),
+      })
+      folioPageCache.initTexture(folioPageCache.textures[1])
+      folio.showSpread(0)
+      folio.setOpen(false)
+      syncFolio()
+    }
+
+    const firstWork = folioPageCache.ensureFirstWork()
+    folioPageCache.fillRemaining(1)
+    await Promise.all([motion, firstWork])
+    folioPageCache.warmupSpread(0)
+    folioPageCache.warmupSpread(1)
   } catch (error) {
     status.value = error instanceof Error ? error.message : '材質載入失敗'
     return
   }
 
-  fit()
-  resizeObserver = new ResizeObserver(fit)
-  resizeObserver.observe(canvas)
-  frame = window.requestAnimationFrame(tick)
-  await nextTick()
-  await runIntro()
+  if (disposed || hardcover.phase.value !== 'closed') {
+    return
+  }
+  readyToOpen.value = Boolean(folio)
+  status.value = folio ? '點擊書本開啟' : '內頁尚未就緒'
 })
 
 onBeforeUnmount(() => {
@@ -310,27 +452,28 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   canvasRef.value?.removeEventListener('pointerdown', onPointerDown)
   canvasRef.value?.removeEventListener('pointerup', onPointerUp)
+  canvasRef.value?.removeEventListener('pointermove', onPointerMove)
+  canvasRef.value?.removeEventListener('pointerleave', onPointerLeave)
   resizeObserver?.disconnect()
-  orbit?.dispose()
-  if (scene && book) {
-    scene.remove(book)
+  folio?.dispose()
+  if (scene && previewPivot) {
+    scene.remove(previewPivot)
   }
   disposeBook?.()
-  if (scene) {
-    disposeSceneGraph(scene)
-  }
+  folioPageCache.detachRenderer()
   renderer?.dispose()
   renderer = null
   scene = null
   camera = null
-  orbit = null
   book = null
+  previewPivot = null
   rig = null
+  folio = null
 })
 </script>
 
 <template>
-  <div class="overlay" :class="{ handoff }" role="dialog" aria-modal="true" aria-label="典藏精裝書">
+  <div class="overlay" role="dialog" aria-modal="true" aria-label="典藏精裝書">
     <canvas ref="canvasRef" class="stage" aria-label="立體精裝書" />
     <div class="chrome">
       <button
@@ -341,8 +484,28 @@ onBeforeUnmount(() => {
       >
         返回圖書館
       </button>
+      <button
+        v-if="readyToOpen"
+        class="leave"
+        type="button"
+        @click="openCover()"
+      >
+        開啟書本
+      </button>
+      <button
+        v-if="hardcover.phase.value === 'reading'"
+        class="leave"
+        type="button"
+        @click="hardcover.closeReader()"
+      >
+        闔上
+      </button>
     </div>
     <p v-if="status" class="status">{{ status }}</p>
+    <p v-if="hardcover.phase.value === 'reading' && folioText" class="folio">{{ folioText }}</p>
+    <div ref="rasterRoot" class="folio-raster folio-print" aria-hidden="true">
+      <FolioPageSource :works="catalogWorks" />
+    </div>
   </div>
 </template>
 
@@ -350,14 +513,8 @@ onBeforeUnmount(() => {
 .overlay {
   position: absolute;
   inset: 0;
-  z-index: 40;
-  background: #12100e;
-  opacity: 1;
-  transition: opacity 0.48s var(--ease-organic);
-}
-
-.overlay.handoff {
-  opacity: 0;
+  z-index: 24;
+  background: transparent;
   pointer-events: none;
 }
 
@@ -365,16 +522,13 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
-  cursor: grab;
-}
-
-.stage:active {
-  cursor: grabbing;
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .chrome {
   position: absolute;
-  inset: 1.25rem 1.4rem auto 1.4rem;
+  inset: 5.6rem 1.4rem auto 1.4rem;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -382,16 +536,26 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-.status {
+.status,
+.folio {
   position: absolute;
-  left: 1.4rem;
-  bottom: 1.2rem;
   margin: 0;
   color: var(--paper-aged);
   font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
   font-size: 1.05rem;
   letter-spacing: 0.16em;
   text-shadow: 0 6px 18px rgba(8, 6, 4, 0.55);
+  pointer-events: none;
+}
+
+.status {
+  left: 1.4rem;
+  bottom: 1.2rem;
+}
+
+.folio {
+  right: 1.4rem;
+  bottom: 1.2rem;
 }
 
 .leave {
@@ -414,5 +578,18 @@ onBeforeUnmount(() => {
 
 .leave:hover:not(:disabled) {
   color: var(--paper-cream);
+}
+
+.folio-raster {
+  position: fixed;
+  left: -14000px;
+  top: 0;
+  width: 430px;
+  pointer-events: none;
+}
+
+.folio-raster :deep(.folio-page) {
+  width: 430px;
+  height: 620px;
 }
 </style>
