@@ -30,7 +30,11 @@ function paper(map: THREE.Texture | null) {
 }
 
 function bindRestPose(geometry: THREE.BufferGeometry) {
-  geometry.userData.rest = new Float32Array(geometry.attributes.position.array as Float32Array)
+  const position = geometry.attributes.position
+  if (!position) {
+    return
+  }
+  geometry.userData.rest = new Float32Array(position.array as Float32Array)
 }
 
 function curlGeometry(
@@ -41,15 +45,15 @@ function curlGeometry(
 ) {
   const rest = geometry.userData.rest as Float32Array | undefined
   const position = geometry.attributes.position
-  if (!rest) {
+  if (!rest || !position) {
     return
   }
   const half = pageW / 2
   const spine = hingeOnRight ? half : -half
   for (let i = 0; i < position.count; i += 1) {
-    const x = rest[i * 3]
-    const y = rest[i * 3 + 1]
-    const z = rest[i * 3 + 2]
+    const x = rest[i * 3] ?? 0
+    const y = rest[i * 3 + 1] ?? 0
+    const z = rest[i * 3 + 2] ?? 0
     const radius = hingeOnRight ? spine - x : x - spine
     const u = THREE.MathUtils.clamp(radius / pageW, 0, 1)
     const theta = bend * u
@@ -169,7 +173,10 @@ export function createFolioRig(
   let open = false
 
   function textureAt(index: number) {
-    return index >= 0 && index < pageCount() ? textures[index] : null
+    if (index < 0 || index >= pageCount()) {
+      return null
+    }
+    return textures[index] ?? null
   }
 
   function primeLeaf(fromSpread: number) {

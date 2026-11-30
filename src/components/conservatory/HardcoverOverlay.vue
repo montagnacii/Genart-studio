@@ -297,7 +297,11 @@ function onPointerUp(event: PointerEvent) {
   if (hardcover.phase.value !== 'reading' || !folio || folio.flipping) {
     return
   }
-  const side = folio.hitSide(hits[0].point.clone())
+  const hit = hits[0]
+  if (!hit) {
+    return
+  }
+  const side = folio.hitSide(hit.point.clone())
   if (side === 'right') {
     void folio.flipNext().then(syncFolio)
     return
