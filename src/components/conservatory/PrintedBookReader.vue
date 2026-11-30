@@ -59,7 +59,8 @@ function bindFlipper() {
   })
 
   flipper.loadFromHTML(pages)
-  flipper.turnToPage(INNER_START_PAGE)
+  const jumpTo = flipper as PageFlip & { turnToPage?: (page: number) => void }
+  jumpTo.turnToPage?.(INNER_START_PAGE)
   folio.value = folioLabel(INNER_START_PAGE, flipper.getPageCount())
   flipper.on('flip', (event) => {
     const index = typeof event.data === 'number' ? event.data : Number(event.data)

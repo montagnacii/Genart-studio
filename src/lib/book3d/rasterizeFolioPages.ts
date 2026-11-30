@@ -559,6 +559,9 @@ export async function rasterizeFolioPages(
   const total = Math.max(0, nodes.length - start)
   for (let i = start; i < nodes.length; i += 1) {
     const node = nodes[i]
+    if (!node) {
+      continue
+    }
     const image = node.querySelector<HTMLImageElement>('img.work-plate')
     if (image) {
       await readyImage(image)
