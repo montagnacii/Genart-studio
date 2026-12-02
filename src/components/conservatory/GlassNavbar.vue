@@ -16,9 +16,17 @@ const { resetView } = useEquirectLook()
 const pills = [
   { id: 'hall', label: 'Library Hall', zh: '館廳' },
   { id: 'works', label: '作品閱覽', zh: 'All Works' },
-  { id: 'prompts', label: '提示詞搜尋', zh: 'Prompts' },
+  { id: 'prompts', label: '圖片解析', zh: 'Analyze' },
   { id: 'lab', label: 'Brush Lab', zh: '逐筆繪製' },
 ] as const
+
+function onUpload() {
+  if (!isLoggedIn.value) {
+    openLogin()
+    return
+  }
+  void router.push('/library')
+}
 
 function onPill(id: (typeof pills)[number]['id']) {
   if (id === 'hall') {
@@ -32,7 +40,8 @@ function onPill(id: (typeof pills)[number]['id']) {
     return
   }
   if (id === 'prompts') {
-    archive.openOverlay('prompt-index')
+    archive.closeOverlay()
+    void router.push('/analyze')
     return
   }
   void router.push('/lab/stroke-paint')
@@ -68,7 +77,7 @@ function onPill(id: (typeof pills)[number]['id']) {
         </button>
         <button class="plaque" type="button" @click="archive.openOverlay('about')">About 關於</button>
         <button class="plaque" type="button" @click="archive.openOverlay('contact')">Contact 聯絡</button>
-        <button class="admin" type="button" @click="openLogin">Archive Admin / Upload</button>
+        <button class="admin" type="button" @click="onUpload">Archive Admin / Upload</button>
         <AccountMenu v-if="isLoggedIn" />
         <button v-else class="login" type="button" @click="openLogin">登入</button>
       </div>

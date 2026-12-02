@@ -22,6 +22,10 @@ function closeMenu() {
       <nav id="site-menu" class="nav-links" :class="{ open: isMenuOpen }">
         <RouterLink to="/about" @click="closeMenu">About</RouterLink>
         <RouterLink to="/gallery" @click="closeMenu">Gallery</RouterLink>
+        <RouterLink to="/analyze" @click="closeMenu">圖片解析</RouterLink>
+        <RouterLink to="/prompts" @click="closeMenu">提示詞庫</RouterLink>
+        <RouterLink to="/works" @click="closeMenu">作品閱覽</RouterLink>
+        <RouterLink to="/library" @click="closeMenu">我的圖庫</RouterLink>
         <RouterLink to="/lab/stroke-paint" @click="closeMenu">逐筆繪製</RouterLink>
         <RouterLink to="/lab/hardcover-book" @click="closeMenu">立體精裝</RouterLink>
         <RouterLink

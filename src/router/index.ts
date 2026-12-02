@@ -27,6 +27,26 @@ const router = createRouter({
       component: () => import('../views/GalleryView.vue'),
     },
     {
+      path: '/library',
+      name: 'library',
+      component: () => import('../views/LibraryView.vue'),
+    },
+    {
+      path: '/works',
+      name: 'works',
+      component: () => import('../views/WorksView.vue'),
+    },
+    {
+      path: '/analyze',
+      name: 'analyze',
+      component: () => import('../views/PromptAnalyzeView.vue'),
+    },
+    {
+      path: '/prompts',
+      name: 'prompts',
+      component: () => import('../views/PromptLibraryView.vue'),
+    },
+    {
       path: '/gallery/:id',
       name: 'work-detail',
       component: () => import('../views/ImageDetailView.vue'),
@@ -40,6 +60,11 @@ const router = createRouter({
       path: '/lab/hardcover-book',
       name: 'hardcover-book',
       component: () => import('../views/HardcoverBookView.vue'),
+    },
+    {
+      path: '/bookshelf-test',
+      name: 'bookshelf-test',
+      component: () => import('../views/BookshelfTestView.vue'),
     },
 
     {

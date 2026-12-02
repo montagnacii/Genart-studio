@@ -1,17 +1,53 @@
 import { computed, readonly, ref } from 'vue'
-import { MOCK_USER } from '../auth/mockUser'
+import { loginRequest, registerRequest, toAuthUser } from '../api/authApi'
 import type { AuthUser } from '../auth/types'
 
-const user = ref<AuthUser | null>(null)
+const TOKEN_KEY = 'genart.auth.token'
+const USER_KEY = 'genart.auth.user'
+
+function readStoredUser(): AuthUser | null {
+  const raw = localStorage.getItem(USER_KEY)
+  const token = localStorage.getItem(TOKEN_KEY)
+  if (!raw || !token) {
+    return null
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as AuthUser
+    if (!parsed?.id || !parsed?.name) {
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+const user = ref<AuthUser | null>(readStoredUser())
+const token = ref<string | null>(user.value ? localStorage.getItem(TOKEN_KEY) : null)
 const isLoginOpen = ref(false)
 const isAccountOpen = ref(false)
 
-function applyMockSession() {
-  user.value = { ...MOCK_USER }
+function persistSession(nextUser: AuthUser, nextToken: string) {
+  user.value = nextUser
+  token.value = nextToken
+  localStorage.setItem(USER_KEY, JSON.stringify(nextUser))
+  localStorage.setItem(TOKEN_KEY, nextToken)
+}
+
+function clearSession() {
+  user.value = null
+  token.value = null
+  localStorage.removeItem(USER_KEY)
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+if (!user.value) {
+  clearSession()
 }
 
 export function useAuth() {
-  const isLoggedIn = computed(() => user.value !== null)
+  const isLoggedIn = computed(() => user.value !== null && token.value !== null)
 
   function openLogin() {
     isLoginOpen.value = true
@@ -29,28 +65,26 @@ export function useAuth() {
     isAccountOpen.value = false
   }
 
-  /**
-   * 僅做欄位通過後的展示切換。不驗證帳號、不保存密碼。
-   * 成功後一律套用 MOCK_USER。
-   */
-  async function loginForDemo(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, 700))
-    applyMockSession()
+  async function login(username: string, password: string): Promise<void> {
+    const result = await loginRequest(username, password)
+    persistSession(toAuthUser(result.userId, result.username), result.token)
     isLoginOpen.value = false
   }
 
-  function loginAsMockUser() {
-    applyMockSession()
+  async function register(username: string, password: string): Promise<void> {
+    const result = await registerRequest(username, password)
+    persistSession(toAuthUser(result.userId, result.username), result.token)
     isLoginOpen.value = false
   }
 
   function logout() {
-    user.value = null
+    clearSession()
     isAccountOpen.value = false
   }
 
   return {
     user: readonly(user),
+    token: readonly(token),
     isLoggedIn,
     isLoginOpen,
     isAccountOpen,
@@ -58,8 +92,8 @@ export function useAuth() {
     closeLogin,
     openAccount,
     closeAccount,
-    loginForDemo,
-    loginAsMockUser,
+    login,
+    register,
     logout,
   }
 }

@@ -2,17 +2,18 @@
 import { useAuth } from '../../composables/useAuth'
 
 const isDev = import.meta.env.DEV
-const { isLoggedIn, loginAsMockUser, logout } = useAuth()
+const { user, isLoggedIn, openLogin, logout } = useAuth()
 </script>
 
 <template>
-  <aside v-if="isDev" class="dev-panel" aria-label="開發用模擬登入控制">
-    <p>開發用 · 模擬登入（非真實驗證）</p>
-    <button v-if="!isLoggedIn" class="button" type="button" @click="loginAsMockUser">
-      預覽已登入
+  <aside v-if="isDev" class="dev-panel" aria-label="開發用登入">
+    <p v-if="!isLoggedIn">開發用 · 開啟登入視窗</p>
+    <p v-else>已登入 {{ user?.name }}</p>
+    <button v-if="!isLoggedIn" class="button" type="button" @click="openLogin">
+      登入
     </button>
     <button v-else class="button button-secondary" type="button" @click="logout">
-      預覽未登入
+      登出
     </button>
   </aside>
 </template>

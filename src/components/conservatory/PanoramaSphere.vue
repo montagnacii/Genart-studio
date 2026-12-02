@@ -368,13 +368,20 @@ onMounted(async () => {
 
   lastTime = performance.now()
   frame = window.requestAnimationFrame(tick)
+  fitRenderer()
+  requestAnimationFrame(fitRenderer)
 
   try {
     const gl = renderer.getContext()
     texture = await loadTexture(gl, renderer.capabilities.getMaxAnisotropy())
+    if (!renderer || !mesh) {
+      texture.dispose()
+      return
+    }
     material.map = texture
     material.color.set(0xffffff)
     material.needsUpdate = true
+    renderer.initTexture(texture)
     setReady(true)
     beginIntro()
   } catch {
@@ -388,6 +395,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.cancelAnimationFrame(frame)
+  setReady(false)
   look.dragging = false
   pointers.clear()
   hotspots.setHovered(null)

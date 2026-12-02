@@ -1,22 +1,46 @@
 import * as THREE from 'three'
 import { hardcoverAssets, hardcoverProportions, type HardcoverMaps } from '@/data/hardcoverAssets'
 
-function leatherMaterial(map: THREE.Texture | null, fallback: number) {
+function leatherMaterial(map: THREE.Texture | null, fallback: number, tint = 0xfff1df) {
   return new THREE.MeshStandardMaterial({
     map,
-    color: map ? 0xffffff : fallback,
-    roughness: 0.62,
-    metalness: 0.08,
+    color: map ? tint : fallback,
+    roughness: 0.52,
+    metalness: 0.14,
   })
 }
 
-function paperMaterial(map: THREE.Texture | null) {
+function paperMaterial(map: THREE.Texture | null, color = 0xe7dcc6) {
   return new THREE.MeshStandardMaterial({
     map,
-    color: map ? 0xffffff : 0xe7dcc6,
+    color: map ? 0xffffff : color,
     roughness: 0.94,
     metalness: 0,
   })
+}
+
+function stackedPaperTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 512
+  const draw = canvas.getContext('2d')
+  if (!draw) {
+    return new THREE.CanvasTexture(canvas)
+  }
+  draw.fillStyle = '#f4ead8'
+  draw.fillRect(0, 0, canvas.width, canvas.height)
+  for (let y = 0; y < canvas.height; y += 2) {
+    const band = (y / 2) % 7
+    draw.fillStyle = band === 0 ? '#c9b48f' : band === 3 ? '#fff8ec' : '#e7d7bc'
+    draw.fillRect(0, y, canvas.width, 1)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.anisotropy = 8
+  texture.needsUpdate = true
+  return texture
 }
 
 function loadMap(loader: THREE.TextureLoader, url: string, anisotropy: number) {
@@ -170,15 +194,73 @@ export async function createHardcoverBook(
 
   const pageW = W - inset
   const pageH = H - inset
-  const pages = new THREE.Mesh(
-    new THREE.BoxGeometry(pageW, pageH, thickness),
-    paperMaterial(textures.pageFace),
-  )
+  const edge = stackedPaperTexture()
+  edge.repeat.set(1, 8)
+  const foreEdge = paperMaterial(edge)
+  const topEdge = paperMaterial(edge.clone())
+  topEdge.color.set(0xfff6e8)
+  const bottomEdge = paperMaterial(edge.clone())
+  bottomEdge.color.set(0xd9c7a8)
+  const pageFaces = paperMaterial(textures.pageFace)
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(pageW, pageH, thickness), [
+    foreEdge,
+    paperMaterial(null, 0xd7c6aa),
+    topEdge,
+    bottomEdge,
+    pageFaces,
+    pageFaces.clone(),
+  ])
   pages.name = 'page-stack'
   pages.position.set(pageW / 2 + board * 1.15, 0, 0)
   pages.castShadow = true
   pages.receiveShadow = true
   group.add(pages)
+
+  const fitted = new THREE.Box3().setFromObject(group)
+  const spinePanelMap = textures.spine.clone()
+  spinePanelMap.needsUpdate = true
+  const spinePanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(outerT * 0.98, H * 0.985),
+    new THREE.MeshStandardMaterial({
+      map: spinePanelMap,
+      color: 0xfff4e4,
+      roughness: 0.48,
+      metalness: 0.22,
+    }),
+  )
+  spinePanel.name = 'book-spine-panel'
+  spinePanel.rotation.y = Math.PI / 2
+  spinePanel.position.set(fitted.min.x - 0.004, (fitted.min.y + fitted.max.y) / 2, 0)
+  spinePanel.castShadow = true
+  group.add(spinePanel)
+
+  const gold = new THREE.MeshStandardMaterial({
+    color: 0xe6c57a,
+    roughness: 0.28,
+    metalness: 0.86,
+  })
+  const cap = 0.055
+  const goldCorners: Array<[number, number, number]> = [
+    [fitted.min.x - 0.01, fitted.max.y - cap * 0.35, fitted.max.z - cap * 0.2],
+    [fitted.min.x - 0.01, fitted.max.y - cap * 0.35, fitted.min.z + cap * 0.2],
+    [fitted.min.x - 0.01, fitted.min.y + cap * 0.35, fitted.max.z - cap * 0.2],
+    [fitted.min.x - 0.01, fitted.min.y + cap * 0.35, fitted.min.z + cap * 0.2],
+  ]
+  for (const [x, y, z] of goldCorners) {
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(cap * 0.45, cap, cap), gold)
+    corner.name = 'book-gold-corner'
+    corner.position.set(x, y, z)
+    corner.castShadow = true
+    group.add(corner)
+  }
+
+  const hit = new THREE.Mesh(
+    new THREE.BoxGeometry(W * 0.96, H * 0.98, outerT * 2.1),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+  )
+  hit.name = 'book-pick'
+  hit.position.set((fitted.min.x + fitted.max.x) / 2, (fitted.min.y + fitted.max.y) / 2, 0)
+  group.add(hit)
 
   const box = new THREE.Box3().setFromObject(group)
   const center = box.getCenter(new THREE.Vector3())
@@ -196,6 +278,10 @@ export async function createHardcoverBook(
       }
     })
     Object.values(textures).forEach((texture) => texture.dispose())
+    edge.dispose()
+    spinePanelMap.dispose()
+    topEdge.map?.dispose()
+    bottomEdge.map?.dispose()
   }
 
   return { group, dispose, pageFace: textures.pageFace }

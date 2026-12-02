@@ -49,12 +49,22 @@ const look = reactive({
   ready: false,
   introDone: false,
 })
+let introTimer = 0
 
 export function useEquirectLook() {
   const yawDeg = computed(() => (look.yaw / DEG).toFixed(1))
 
   function setReady(value: boolean) {
     look.ready = value
+  }
+
+  function resetLookSession() {
+    window.clearTimeout(introTimer)
+    look.dragging = false
+    look.ready = false
+    look.introDone = false
+    look.autoRotate = false
+    snapToInitial()
   }
 
   function beginIntro() {
@@ -70,7 +80,8 @@ export function useEquirectLook() {
     look.targetPitch = INITIAL_PITCH
     look.targetFov = INITIAL_FOV
     look.introDone = false
-    window.setTimeout(() => {
+    window.clearTimeout(introTimer)
+    introTimer = window.setTimeout(() => {
       look.introDone = true
     }, 2200)
   }
@@ -125,6 +136,7 @@ export function useEquirectLook() {
     look,
     yawDeg,
     setReady,
+    resetLookSession,
     beginIntro,
     resetView,
     snapToInitial,
