@@ -1,22 +1,69 @@
 import * as THREE from 'three'
 import { hardcoverAssets, hardcoverProportions, type HardcoverMaps } from '@/data/hardcoverAssets'
+import { leatherRelief, type LeatherRelief } from '@/lib/book3d/leatherRelief'
 
-function leatherMaterial(map: THREE.Texture | null, fallback: number) {
-  return new THREE.MeshStandardMaterial({
+function leatherMaterial(map: THREE.Texture | null, fallback: number, relief: LeatherRelief | null = null) {
+  if (map && relief) {
+    const material = new THREE.MeshPhysicalMaterial({
+      map,
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 1,
+      roughnessMap: relief.roughness,
+      metalnessMap: relief.metalness,
+      normalMap: relief.normal,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      envMapIntensity: 0.24,
+      sheen: 0.16,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0xf2d3b4),
+    })
+    material.userData.leather = true
+    return material
+  }
+  const plain = new THREE.MeshStandardMaterial({
     map,
     color: map ? 0xffffff : fallback,
-    roughness: 0.62,
-    metalness: 0.08,
+    roughness: 0.56,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
+  })
+  plain.userData.leather = true
+  return plain
+}
+
+function paperMaterial(map: THREE.Texture | null, color = 0xe7dcc6) {
+  return new THREE.MeshStandardMaterial({
+    map,
+    color: map ? 0xffffff : color,
+    roughness: 0.94,
+    metalness: 0,
+    envMapIntensity: 0.08,
   })
 }
 
-function paperMaterial(map: THREE.Texture | null) {
-  return new THREE.MeshStandardMaterial({
-    map,
-    color: map ? 0xffffff : 0xe7dcc6,
-    roughness: 0.94,
-    metalness: 0,
-  })
+function stackedPaperTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 512
+  const draw = canvas.getContext('2d')
+  if (!draw) {
+    return new THREE.CanvasTexture(canvas)
+  }
+  draw.fillStyle = '#f4ead8'
+  draw.fillRect(0, 0, canvas.width, canvas.height)
+  for (let y = 0; y < canvas.height; y += 2) {
+    const band = (y / 2) % 7
+    draw.fillStyle = band === 0 ? '#c9b48f' : band === 3 ? '#fff8ec' : '#e7d7bc'
+    draw.fillRect(0, y, canvas.width, 1)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.anisotropy = 8
+  texture.needsUpdate = true
+  return texture
 }
 
 function loadMap(loader: THREE.TextureLoader, url: string, anisotropy: number) {
@@ -78,9 +125,10 @@ function boardMaterials(
   inner: THREE.Texture | null,
   leather: number,
   invertInner: boolean,
+  relief: LeatherRelief | null,
 ) {
   const rim = leatherMaterial(null, leather)
-  const outside = leatherMaterial(outer, leather)
+  const outside = leatherMaterial(outer, leather, relief)
   const inside = paperMaterial(inner)
   if (invertInner) {
     inside.side = THREE.FrontSide
@@ -93,6 +141,9 @@ export async function createHardcoverBook(
   maps: HardcoverMaps = hardcoverAssets,
 ) {
   const textures = await loadMaps(anisotropy, maps)
+  const reliefs = [leatherRelief(textures.frontCover, anisotropy), leatherRelief(textures.spine, anisotropy)]
+  const coverRelief = reliefs[0]
+  const spineRelief = reliefs[1]
   const { width: W, height: H, board, thickness, spineSag } = hardcoverProportions
   const inset = 0.018
   const leather = 0x3a241c
@@ -136,8 +187,9 @@ export async function createHardcoverBook(
   spineMap.offset.set(0, 0)
   spineMap.repeat.set(1, 1)
   spineMap.rotation = 0
-  const spineSkin = leatherMaterial(spineMap, leather)
+  const spineSkin = leatherMaterial(spineMap, leather, spineRelief)
   spineSkin.side = THREE.DoubleSide
+  spineSkin.normalScale.set(0.85, 0.85)
   const spineFace = new THREE.Mesh(
     new THREE.CylinderGeometry(spineR + 0.0006, spineR + 0.0006, H, 28, 1, true, thetaFront, thetaLength),
     spineSkin,
@@ -149,7 +201,7 @@ export async function createHardcoverBook(
 
   const front = new THREE.Mesh(
     new THREE.BoxGeometry(W, H, board),
-    boardMaterials(textures.frontCover, textures.pageFace, leather, false),
+    boardMaterials(textures.frontCover, textures.pageFace, leather, false, coverRelief),
   )
   front.name = 'front-cover'
   front.position.set(W / 2, 0, coverZ)
@@ -159,7 +211,7 @@ export async function createHardcoverBook(
 
   const back = new THREE.Mesh(
     new THREE.BoxGeometry(W, H, board),
-    boardMaterials(textures.backCover, textures.pageFace, leather, false),
+    boardMaterials(textures.backCover, textures.pageFace, leather, false, coverRelief),
   )
   back.name = 'back-cover'
   back.position.set(W / 2, 0, -coverZ)
@@ -170,15 +222,36 @@ export async function createHardcoverBook(
 
   const pageW = W - inset
   const pageH = H - inset
-  const pages = new THREE.Mesh(
-    new THREE.BoxGeometry(pageW, pageH, thickness),
-    paperMaterial(textures.pageFace),
-  )
+  const edge = stackedPaperTexture()
+  edge.repeat.set(1, 8)
+  const foreEdge = paperMaterial(edge)
+  const topEdge = paperMaterial(edge.clone())
+  topEdge.color.set(0xfff6e8)
+  const bottomEdge = paperMaterial(edge.clone())
+  bottomEdge.color.set(0xd9c7a8)
+  const pageFaces = paperMaterial(textures.pageFace)
+  const pages = new THREE.Mesh(new THREE.BoxGeometry(pageW, pageH, thickness), [
+    foreEdge,
+    paperMaterial(null, 0xd7c6aa),
+    topEdge,
+    bottomEdge,
+    pageFaces,
+    pageFaces.clone(),
+  ])
   pages.name = 'page-stack'
   pages.position.set(pageW / 2 + board * 1.15, 0, 0)
   pages.castShadow = true
   pages.receiveShadow = true
   group.add(pages)
+
+  const fitted = new THREE.Box3().setFromObject(group)
+  const hit = new THREE.Mesh(
+    new THREE.BoxGeometry(W * 0.96, H * 0.98, outerT * 2.1),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
+  )
+  hit.name = 'book-pick'
+  hit.position.set((fitted.min.x + fitted.max.x) / 2, (fitted.min.y + fitted.max.y) / 2, 0)
+  group.add(hit)
 
   const box = new THREE.Box3().setFromObject(group)
   const center = box.getCenter(new THREE.Vector3())
@@ -196,6 +269,12 @@ export async function createHardcoverBook(
       }
     })
     Object.values(textures).forEach((texture) => texture.dispose())
+    for (const relief of reliefs) {
+      relief?.dispose()
+    }
+    edge.dispose()
+    topEdge.map?.dispose()
+    bottomEdge.map?.dispose()
   }
 
   return { group, dispose, pageFace: textures.pageFace }

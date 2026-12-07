@@ -1,26 +1,77 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { onUnmounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useArchive } from '@/composables/useArchive'
 import { useAuth } from '@/composables/useAuth'
 import { useEquirectLook } from '@/composables/useEquirectLook'
 import { useHardcoverSession } from '@/composables/useHardcoverSession'
-import { archiveCopy } from '@/data/archive'
+import wordmark from '@/assets/wordmark.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
 const router = useRouter()
+const route = useRoute()
 const { isLoggedIn, openLogin } = useAuth()
 const archive = useArchive()
 const hardcover = useHardcoverSession()
 const { resetView } = useEquirectLook()
 
 const pills = [
-  { id: 'hall', label: 'Library Hall', zh: '館廳' },
-  { id: 'works', label: '作品閱覽', zh: 'All Works' },
-  { id: 'prompts', label: '提示詞搜尋', zh: 'Prompts' },
-  { id: 'lab', label: 'Brush Lab', zh: '逐筆繪製' },
+  { id: 'works', label: '提示詞庫' },
+  { id: 'prompts', label: '圖片解析' },
+  { id: 'lab', label: 'Brush Lab' },
 ] as const
 
-function onPill(id: (typeof pills)[number]['id']) {
+type PillId = (typeof pills)[number]['id'] | 'hall'
+
+const secondary = [
+  { id: 'about', label: '關於' },
+  { id: 'contact', label: '聯絡' },
+  { id: 'upload', label: '上傳圖庫' },
+] as const
+
+const moreOpen = ref(false)
+const moreRef = ref<HTMLElement | null>(null)
+
+function onUpload() {
+  if (!isLoggedIn.value) {
+    openLogin()
+    return
+  }
+  void router.push('/library')
+}
+
+function onSecondary(id: string) {
+  moreOpen.value = false
+  if (id === 'about') {
+    archive.openOverlay('about')
+    return
+  }
+  if (id === 'contact') {
+    archive.openOverlay('contact')
+    return
+  }
+  onUpload()
+}
+
+function isCurrent(id: PillId) {
+  if (id === 'hall') return route.name === 'home'
+  if (id === 'works') return route.name === 'prompts'
+  if (id === 'prompts') return route.name === 'analyze'
+  return route.name === 'stroke-paint'
+}
+
+function onMoreDocumentClick(event: MouseEvent) {
+  if (!moreRef.value?.contains(event.target as Node)) {
+    moreOpen.value = false
+  }
+}
+
+document.addEventListener('click', onMoreDocumentClick)
+onUnmounted(() => {
+  document.removeEventListener('click', onMoreDocumentClick)
+})
+
+function onPill(id: PillId) {
   if (id === 'hall') {
     hardcover.leaveHardcover()
     archive.closeOverlay()
@@ -28,11 +79,13 @@ function onPill(id: (typeof pills)[number]['id']) {
     return
   }
   if (id === 'works') {
-    archive.openOverlay('all-works')
+    archive.closeOverlay()
+    void router.push('/prompts')
     return
   }
   if (id === 'prompts') {
-    archive.openOverlay('prompt-index')
+    archive.closeOverlay()
+    void router.push('/analyze')
     return
   }
   void router.push('/lab/stroke-paint')
@@ -42,34 +95,76 @@ function onPill(id: (typeof pills)[number]['id']) {
 <template>
   <header class="glass-nav">
     <div class="inner">
-      <button class="emblem" type="button" @click="onPill('hall')">
-        <span class="en">{{ archiveCopy.emblemEn }}</span>
-        <span class="zh">{{ archiveCopy.emblemZh }}</span>
+      <button class="emblem" type="button" aria-label="回到館廳" @click="onPill('hall')">
+        <img class="emblem-mark" :src="wordmark" alt="GenArt Studio">
       </button>
 
       <nav class="pills" aria-label="溫室導覽">
-        <button v-for="pill in pills" :key="pill.id" type="button" @click="onPill(pill.id)">
-          <strong>{{ pill.label }}</strong>
-          <span>{{ pill.zh }}</span>
-        </button>
-        <button class="search" type="button" @click="archive.searchOpen.value = !archive.searchOpen.value">
-          搜尋
+        <button
+          v-for="pill in pills"
+          :key="pill.id"
+          type="button"
+          :aria-current="isCurrent(pill.id) ? 'page' : undefined"
+          @click="onPill(pill.id)"
+        >
+          {{ pill.label }}
         </button>
       </nav>
 
       <div class="right">
         <button
-          class="icon"
+          class="motion"
           type="button"
           :aria-pressed="archive.ambientMotion.value"
           @click="archive.ambientMotion.value = !archive.ambientMotion.value"
         >
-          {{ archive.ambientMotion.value ? '動效開' : '動效關' }}
+          動效
         </button>
-        <button class="plaque" type="button" @click="archive.openOverlay('about')">About 關於</button>
-        <button class="plaque" type="button" @click="archive.openOverlay('contact')">Contact 聯絡</button>
-        <button class="admin" type="button" @click="openLogin">Archive Admin / Upload</button>
-        <AccountMenu v-if="isLoggedIn" />
+        <button
+          class="search"
+          type="button"
+          aria-label="搜尋"
+          :aria-expanded="archive.searchOpen.value"
+          @click="archive.searchOpen.value = !archive.searchOpen.value"
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+            <path d="M10.2 10.2 13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+        <div v-if="!isLoggedIn" ref="moreRef" class="more">
+          <button
+            class="search"
+            type="button"
+            aria-label="更多"
+            aria-haspopup="menu"
+            :aria-expanded="moreOpen"
+            @click="moreOpen = !moreOpen"
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <circle cx="3" cy="8" r="1.2" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.2" fill="currentColor" />
+              <circle cx="13" cy="8" r="1.2" fill="currentColor" />
+            </svg>
+          </button>
+          <div v-if="moreOpen" class="more-menu" role="menu">
+            <button
+              v-for="item in secondary"
+              :key="item.id"
+              type="button"
+              role="menuitem"
+              @click="onSecondary(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
+        <AccountMenu
+          v-if="isLoggedIn"
+          surface="glass"
+          :extra="[...secondary]"
+          @pick="onSecondary"
+        />
         <button v-else class="login" type="button" @click="openLogin">登入</button>
       </div>
     </div>
@@ -87,23 +182,24 @@ function onPill(id: (typeof pills)[number]['id']) {
 <style scoped>
 .glass-nav {
   position: absolute;
-  top: 20px;
+  top: 16px;
   left: 50%;
   z-index: 30;
-  width: min(1280px, calc(100% - 1.5rem));
+  width: max-content;
+  max-width: calc(100% - 32px);
   transform: translateX(-50%);
   color: var(--ink-dark);
-  font-family: Inter, 'Noto Sans TC', sans-serif;
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
 }
 
 .inner {
-  display: grid;
-  grid-template-columns: minmax(8rem, auto) 1fr auto;
-  gap: 0.75rem;
+  display: flex;
   align-items: center;
-  min-height: 64px;
-  padding: 0.4rem 0.7rem;
+  gap: 24px;
+  min-height: 48px;
+  padding: 8px 12px;
   border: 1px solid rgba(229, 185, 107, 0.35);
+  border-radius: 999px;
   background: var(--glass-tint);
   box-shadow: 0 12px 40px rgba(15, 23, 19, 0.18);
   backdrop-filter: blur(12px);
@@ -111,104 +207,170 @@ function onPill(id: (typeof pills)[number]['id']) {
 
 .emblem {
   display: grid;
+  padding: 0;
   border: 0;
+  border-radius: 12px;
   background: transparent;
-  color: inherit;
+  cursor: pointer;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.emblem-mark {
+  display: block;
+  height: 46px;
+  width: auto;
+}
+
+.emblem:hover {
+  transform: scale(1.04);
+}
+
+.emblem:active {
+  transform: scale(0.98);
+}
+
+.emblem:focus-visible {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 2px;
+}
+
+.pills,
+.right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pills button,
+.motion,
+.login,
+.search {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-dark);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pills button,
+.motion,
+.login {
+  padding: 8px 12px;
+}
+
+.pills button[aria-current='page'],
+.motion[aria-pressed='true'] {
+  border-color: rgba(229, 185, 107, 0.7);
+  background: rgba(229, 185, 107, 0.28);
+}
+
+.pills button:hover,
+.motion:hover,
+.login:hover,
+.search:hover,
+.search[aria-expanded='true'] {
+  border-color: var(--sunlight-gold);
+}
+
+.search {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.more {
+  position: relative;
+}
+
+.more-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  min-width: 9rem;
+  padding: 8px;
+  border: 1px solid rgba(229, 185, 107, 0.45);
+  border-radius: 12px;
+  background: var(--paper-cream);
+}
+
+.more-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-dark);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
 
-.emblem .en {
-  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-}
-
-.emblem .zh {
-  color: var(--ink-muted);
-  font-size: 0.72rem;
-}
-
-.pills {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.35rem;
-}
-
-.pills button {
-  display: grid;
-  padding: 0.25rem 0.55rem;
-  border: 1px solid transparent;
-  background: rgba(243, 239, 230, 0.4);
-  color: var(--ink-dark);
-  cursor: pointer;
-}
-
-.pills button strong {
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.pills button span {
-  color: var(--ink-muted);
-  font-size: 0.62rem;
-}
-
-.pills button:hover,
-.search:hover {
-  border-color: var(--sunlight-gold);
-}
-
-.right {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.35rem;
-}
-
-.icon,
-.plaque,
-.admin,
-.login {
-  min-height: 2rem;
-  padding: 0.2rem 0.55rem;
-  border: 1px solid rgba(45, 90, 67, 0.25);
-  background: rgba(229, 185, 107, 0.12);
-  color: var(--ink-dark);
-  font-size: 0.72rem;
-  cursor: pointer;
-}
-
-.admin {
-  border-color: var(--sunlight-gold);
+.more-menu button:hover {
+  background: rgba(229, 185, 107, 0.28);
 }
 
 .search-bar {
-  margin-top: 0.4rem;
-  padding: 0.4rem 0.6rem;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(229, 185, 107, 0.35);
+  border-radius: 16px;
   background: var(--glass-tint);
   backdrop-filter: blur(12px);
+  animation: rise 500ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .search-bar input {
   width: 100%;
-  padding: 0.45rem 0.6rem;
+  padding: 8px 12px;
   border: 1px solid rgba(45, 90, 67, 0.2);
+  border-radius: 8px;
   background: var(--paper-cream);
   color: var(--ink-dark);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-bar {
+    animation: none;
+  }
 }
 
 @media (max-width: 900px) {
-  .inner {
-    grid-template-columns: 1fr;
+  .glass-nav {
+    width: calc(100% - 32px);
   }
 
-  .pills,
-  .right {
-    justify-content: flex-start;
+  .inner {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 16px;
   }
 }
 </style>

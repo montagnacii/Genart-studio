@@ -7,7 +7,11 @@ const CANDIDATES = [
   '/conservatory/library-360.webp',
 ]
 
-function probe(url: string) {
+const FALLBACK = '/conservatory/library-360.jpg'
+const src = ref(FALLBACK)
+let probe: Promise<string> | null = null
+
+function probeUrl(url: string) {
   return new Promise<boolean>((resolve) => {
     const image = new Image()
     image.onload = () => resolve(true)
@@ -18,19 +22,18 @@ function probe(url: string) {
 
 export async function resolvePanoramaSrc() {
   for (const url of CANDIDATES) {
-    if (await probe(url)) {
+    if (await probeUrl(url)) {
       return url
     }
   }
-  return CANDIDATES[0] ?? '/conservatory/library-360.png'
+  return FALLBACK
 }
 
 export function usePanoramaSrc() {
-  const src = ref('')
-
   onMounted(() => {
-    void resolvePanoramaSrc().then((url) => {
+    probe ??= resolvePanoramaSrc().then((url) => {
       src.value = url
+      return url
     })
   })
 

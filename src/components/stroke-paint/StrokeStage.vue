@@ -11,6 +11,7 @@ const props = defineProps<{
   analyzingSeconds: number
   showDemoVideo: boolean
   demoVideoSrc: string
+  hideSource?: boolean
 }>()
 
 const canvasEl = ref<HTMLCanvasElement | null>(null)
@@ -161,7 +162,7 @@ defineExpose({
 
 <template>
   <div class="stage">
-    <section class="pane">
+    <section v-if="!hideSource" class="pane">
       <div class="caption">原圖參考</div>
       <img v-if="previewSrc" class="preview" :src="previewSrc" alt="原圖參考">
       <p v-else class="empty">還沒有圖片</p>
@@ -205,10 +206,9 @@ defineExpose({
 <style scoped>
 .stage {
   display: flex;
-  min-height: 32rem;
+  min-height: 0;
   flex: 1;
-  border-top: 1px solid var(--color-border);
-  background: #141311;
+  background: transparent;
 }
 
 .pane {
@@ -221,7 +221,7 @@ defineExpose({
 }
 
 .pane + .pane {
-  box-shadow: inset 1px 0 0 #2c2926;
+  box-shadow: inset 1px 0 0 rgba(30, 36, 32, 0.12);
 }
 
 .caption {
@@ -229,7 +229,7 @@ defineExpose({
   top: 1rem;
   left: 1.25rem;
   z-index: 1;
-  color: #b7b0a6;
+  color: var(--ink-muted);
   font-size: 0.8rem;
   letter-spacing: 0.16em;
 }
@@ -265,8 +265,8 @@ defineExpose({
 
 .paint,
 .video-crop {
-  background: #141311;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  background: #1e2420;
+  box-shadow: 0 12px 32px rgba(30, 36, 32, 0.12);
 }
 
 .video-crop {
@@ -308,19 +308,19 @@ defineExpose({
   bottom: 2.6rem;
   left: 1.25rem;
   height: 2px;
-  background: #2a2724;
+  background: var(--paper-aged);
 }
 
 .bar > div {
   height: 100%;
-  background: #e6d3a3;
+  background: var(--sunlight-gold);
 }
 
 .status {
   position: absolute;
   bottom: 1rem;
   left: 1.25rem;
-  color: #d9d2c8;
+  color: var(--ink-muted);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
@@ -350,7 +350,7 @@ defineExpose({
   }
 
   .pane + .pane {
-    box-shadow: inset 0 1px 0 #2c2926;
+    box-shadow: inset 0 1px 0 rgba(30, 36, 32, 0.12);
   }
 }
 </style>

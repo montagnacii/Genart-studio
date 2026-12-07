@@ -27,8 +27,8 @@ export const hardcoverProportions = {
   get width() {
     return (this.coverPixelWidth / this.coverPixelHeight) * this.height
   },
-  board: 0.024,
-  thickness: 0.28,
+  board: 0.028,
+  thickness: 0.42,
   /** How far the spine bows out past the cover joint. Keep small. */
-  spineSag: 0.022,
+  spineSag: 0.03,
 }

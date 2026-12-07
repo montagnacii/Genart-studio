@@ -1,43 +1,52 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const { isLoginOpen, closeLogin, login, register, loginWithGoogle } = useAuth()
 
-const { isLoginOpen, closeLogin, loginForDemo } = useAuth()
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ''
+const googleButtonRef = ref<HTMLElement | null>(null)
 
 const dialogRef = ref<HTMLElement | null>(null)
-const emailInput = ref<HTMLInputElement | null>(null)
-const email = ref('')
+const usernameInput = ref<HTMLInputElement | null>(null)
+const mode = ref<'login' | 'register'>('login')
+const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
-const emailError = ref('')
+const usernameError = ref('')
 const passwordError = ref('')
 const formError = ref('')
 const isSubmitting = ref(false)
 const previouslyFocused = ref<HTMLElement | null>(null)
+const submitLabel = computed(() => {
+  if (isSubmitting.value) {
+    return mode.value === 'login' ? '登入中…' : '註冊中…'
+  }
+  return mode.value === 'login' ? '登入' : '建立帳號'
+})
 
 function resetForm() {
-  email.value = ''
+  mode.value = 'login'
+  username.value = ''
   password.value = ''
   showPassword.value = false
-  emailError.value = ''
+  usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
   isSubmitting.value = false
 }
 
 function validate(): boolean {
-  emailError.value = ''
+  usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
 
-  const trimmedEmail = email.value.trim()
+  const trimmedUsername = username.value.trim()
 
-  if (!trimmedEmail) {
-    emailError.value = '請輸入電子郵件。'
-  } else if (!EMAIL_PATTERN.test(trimmedEmail)) {
-    emailError.value = '請輸入有效的電子郵件格式。'
+  if (!trimmedUsername) {
+    usernameError.value = '請輸入帳號。'
+  } else if (trimmedUsername.length < 3 || trimmedUsername.length > 50) {
+    usernameError.value = '帳號長度需介於 3 到 50。'
   }
 
   if (!password.value) {
@@ -46,7 +55,7 @@ function validate(): boolean {
     passwordError.value = '密碼至少需要 8 個字元。'
   }
 
-  return !emailError.value && !passwordError.value
+  return !usernameError.value && !passwordError.value
 }
 
 async function onSubmit() {
@@ -57,10 +66,113 @@ async function onSubmit() {
   isSubmitting.value = true
 
   try {
-    await loginForDemo()
+    const account = username.value.trim()
+    if (mode.value === 'register') {
+      await register(account, password.value)
+    } else {
+      await login(account, password.value)
+    }
     resetForm()
-  } catch {
-    formError.value = '模擬登入暫時無法完成，請再試一次。'
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : '登入失敗，請再試一次。'
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+function toggleMode() {
+  if (isSubmitting.value) {
+    return
+  }
+  mode.value = mode.value === 'login' ? 'register' : 'login'
+  usernameError.value = ''
+  passwordError.value = ''
+  formError.value = ''
+}
+
+type GoogleCredentialResponse = { credential?: string }
+
+interface GoogleIdentity {
+  accounts: {
+    id: {
+      initialize(config: {
+        client_id: string
+        callback: (response: GoogleCredentialResponse) => void
+      }): void
+      renderButton(parent: HTMLElement, options: Record<string, string | number>): void
+    }
+  }
+}
+
+declare global {
+  interface Window {
+    google?: GoogleIdentity
+  }
+}
+
+function loadGoogleScript(): Promise<void> {
+  if (window.google?.accounts?.id) {
+    return Promise.resolve()
+  }
+
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-google-gsi]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true })
+      existing.addEventListener('error', () => reject(new Error('無法載入 Google 登入')), { once: true })
+      return
+    }
+
+    const script = document.createElement('script')
+    script.src = 'https://accounts.google.com/gsi/client'
+    script.async = true
+    script.dataset.googleGsi = 'true'
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error('無法載入 Google 登入'))
+    document.head.appendChild(script)
+  })
+}
+
+async function renderGoogleButton() {
+  if (!googleClientId || !googleButtonRef.value) {
+    return
+  }
+
+  await loadGoogleScript()
+  const identity = window.google?.accounts?.id
+  if (!identity || !googleButtonRef.value) {
+    return
+  }
+
+  googleButtonRef.value.replaceChildren()
+  identity.initialize({
+    client_id: googleClientId,
+    callback: (response) => {
+      void onGoogleCredential(response.credential)
+    },
+  })
+  identity.renderButton(googleButtonRef.value, {
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: 320,
+  })
+}
+
+async function onGoogleCredential(idToken: string | undefined) {
+  if (!idToken || isSubmitting.value) {
+    formError.value = 'Google 沒有回傳登入憑證。'
+    return
+  }
+
+  isSubmitting.value = true
+  formError.value = ''
+  try {
+    await loginWithGoogle(idToken)
+    resetForm()
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : 'Google 登入失敗，請再試一次。'
   } finally {
     isSubmitting.value = false
   }
@@ -115,7 +227,12 @@ watch(isLoginOpen, async (open) => {
     document.body.style.overflow = 'hidden'
     document.addEventListener('keydown', onKeydown)
     await nextTick()
-    emailInput.value?.focus()
+    usernameInput.value?.focus()
+    try {
+      await renderGoogleButton()
+    } catch (error) {
+      formError.value = error instanceof Error ? error.message : '無法載入 Google 登入'
+    }
     return
   }
 
@@ -147,7 +264,7 @@ onUnmounted(() => {
         aria-describedby="login-note"
       >
         <div class="modal-header">
-          <h2 id="login-title">登入</h2>
+          <h2 id="login-title">{{ mode === 'login' ? '登入' : '註冊' }}</h2>
           <button
             class="icon-button"
             type="button"
@@ -160,23 +277,23 @@ onUnmounted(() => {
         </div>
 
         <p id="login-note" class="placeholder-note">
-          此為前端展示用模擬登入，不會驗證真實帳號，也不會儲存密碼。
+          {{ mode === 'login' ? '使用已註冊的帳號登入。' : '註冊成功後會直接登入。' }}
         </p>
 
         <form class="login-form" @submit.prevent="onSubmit">
           <label class="field">
-            <span>電子郵件</span>
+            <span>帳號</span>
             <input
-              ref="emailInput"
-              v-model="email"
-              type="email"
-              name="email"
+              ref="usernameInput"
+              v-model="username"
+              type="text"
+              name="username"
               autocomplete="username"
               :disabled="isSubmitting"
-              :aria-invalid="Boolean(emailError)"
-              :aria-describedby="emailError ? 'email-error' : undefined"
+              :aria-invalid="Boolean(usernameError)"
+              :aria-describedby="usernameError ? 'username-error' : undefined"
             >
-            <span v-if="emailError" id="email-error" class="field-error">{{ emailError }}</span>
+            <span v-if="usernameError" id="username-error" class="field-error">{{ usernameError }}</span>
           </label>
 
           <label class="field">
@@ -186,7 +303,7 @@ onUnmounted(() => {
                 v-model="password"
                 :type="showPassword ? 'text' : 'password'"
                 name="password"
-                autocomplete="current-password"
+                :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
                 :disabled="isSubmitting"
                 :aria-invalid="Boolean(passwordError)"
                 :aria-describedby="passwordError ? 'password-error' : undefined"
@@ -207,8 +324,16 @@ onUnmounted(() => {
           <p v-if="formError" class="field-error" role="alert">{{ formError }}</p>
 
           <button class="button" type="submit" :disabled="isSubmitting">
-            {{ isSubmitting ? '模擬登入中…' : '登入' }}
+            {{ submitLabel }}
           </button>
+          <button class="mode-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
+            {{ mode === 'login' ? '沒有帳號？註冊' : '已有帳號？登入' }}
+          </button>
+
+          <div v-if="googleClientId" class="google-block">
+            <p class="divider">或</p>
+            <div ref="googleButtonRef" class="google-button" />
+          </div>
         </form>
       </div>
     </div>
@@ -301,6 +426,36 @@ input:focus-visible {
 .field-error {
   color: #e8b4b4;
   font-size: 0.85rem;
+}
+
+.mode-switch {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+
+.mode-switch:hover:not(:disabled) {
+  color: var(--color-heading);
+}
+
+.google-block {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: center;
+}
+
+.divider {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.google-button {
+  min-height: 2.5rem;
 }
 
 button:disabled,

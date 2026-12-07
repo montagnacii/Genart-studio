@@ -43,15 +43,15 @@ onUnmounted(() => {
             關閉
           </button>
         </div>
-        <p class="placeholder-note">{{ user.label }}，不是真實身分驗證結果。</p>
+        <p class="placeholder-note">{{ user.label }}</p>
         <dl class="account-list">
           <div>
-            <dt>名稱</dt>
+            <dt>帳號</dt>
             <dd>{{ user.name }}</dd>
           </div>
           <div>
-            <dt>電子郵件</dt>
-            <dd>{{ user.email }}</dd>
+            <dt>使用者 ID</dt>
+            <dd class="user-id">{{ user.id }}</dd>
           </div>
         </dl>
       </div>
@@ -119,5 +119,10 @@ onUnmounted(() => {
 
 .account-list dd {
   color: var(--color-heading);
+}
+
+.user-id {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
 }
 </style>

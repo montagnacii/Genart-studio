@@ -27,9 +27,30 @@ body.is-conservatory {
 }
 
 .app-shell.conservatory,
-.app-shell.conservatory .app-main {
+.app-shell.conservatory .app-main,
+.app-shell.bench,
+.app-shell.bench .app-main {
   min-height: 100svh;
   overflow: hidden;
+}
+
+.app-shell.bench,
+.app-shell.bench .app-main,
+.app-shell.shelf,
+.app-shell.shelf .app-main {
+  overflow: clip;
+}
+
+.app-shell.shelf,
+.app-shell.shelf .app-main {
+  height: 100svh;
+  background: #1a120c;
+}
+
+body.is-bench,
+.app-shell.bench,
+.app-shell.bench .app-main {
+  background: #fff;
 }
 
 body {

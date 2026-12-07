@@ -20,7 +20,7 @@ import PromptIndexModal from './PromptIndexModal.vue'
 const archive = useArchive()
 const hardcover = useHardcoverSession()
 const { cssVars } = useConservatoryLayout()
-const { look, resetView } = useEquirectLook()
+const { look, resetView, resetLookSession } = useEquirectLook()
 const { src: panoramaSrc } = usePanoramaSrc()
 
 function onKey(event: KeyboardEvent) {
@@ -41,6 +41,8 @@ onMounted(() => {
 onUnmounted(() => {
   document.body.classList.remove('is-conservatory')
   window.removeEventListener('keydown', onKey)
+  hardcover.leaveHardcover()
+  resetLookSession()
 })
 </script>
 
@@ -51,7 +53,7 @@ onUnmounted(() => {
     :class="{ still: !archive.ambientMotion.value }"
     :style="cssVars"
   >
-    <PanoramaSphere v-if="panoramaSrc" :src="panoramaSrc" />
+    <PanoramaSphere :key="panoramaSrc" :src="panoramaSrc" />
     <HotspotCaption v-if="hardcover.phase.value === 'idle'" />
     <div class="veil" aria-hidden="true">
       <div class="grain"></div>

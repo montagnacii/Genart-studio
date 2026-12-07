@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
+import brandLogo from '@/assets/brand-logo.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
 const route = useRoute()
@@ -17,11 +18,17 @@ function closeMenu() {
 <template>
   <header class="navbar" :class="{ overlay: isHome }">
     <div class="navbar-inner">
-      <RouterLink class="brand" to="/" @click="closeMenu">Genart Studio</RouterLink>
+      <RouterLink class="brand" to="/" aria-label="Genart Studio" @click="closeMenu">
+        <img :src="brandLogo" alt="">
+      </RouterLink>
 
       <nav id="site-menu" class="nav-links" :class="{ open: isMenuOpen }">
         <RouterLink to="/about" @click="closeMenu">About</RouterLink>
         <RouterLink to="/gallery" @click="closeMenu">Gallery</RouterLink>
+        <RouterLink to="/analyze" @click="closeMenu">圖片解析</RouterLink>
+        <RouterLink to="/prompts" @click="closeMenu">提示詞庫</RouterLink>
+        <RouterLink to="/works" @click="closeMenu">作品閱覽</RouterLink>
+        <RouterLink to="/library" @click="closeMenu">我的圖庫</RouterLink>
         <RouterLink to="/lab/stroke-paint" @click="closeMenu">逐筆繪製</RouterLink>
         <RouterLink to="/lab/hardcover-book" @click="closeMenu">立體精裝</RouterLink>
         <RouterLink
@@ -90,9 +97,14 @@ function closeMenu() {
 }
 
 .brand {
-  color: var(--color-heading);
-  font-size: 1.05rem;
-  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+}
+
+.brand img {
+  display: block;
+  height: 48px;
+  width: auto;
 }
 
 .navbar-actions {

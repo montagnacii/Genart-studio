@@ -2,6 +2,18 @@
 import { onUnmounted, ref } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 
+const props = withDefaults(defineProps<{
+  extra?: { id: string; label: string }[]
+  surface?: 'default' | 'glass'
+}>(), {
+  extra: () => [],
+  surface: 'default',
+})
+
+const emit = defineEmits<{
+  pick: [id: string]
+}>()
+
 const { user, openAccount, logout } = useAuth()
 const isOpen = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
@@ -12,6 +24,11 @@ function closeMenu() {
 
 function toggleMenu() {
   isOpen.value = !isOpen.value
+}
+
+function onPick(id: string) {
+  closeMenu()
+  emit('pick', id)
 }
 
 function onAccountInfo() {
@@ -46,7 +63,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="user" ref="rootRef" class="account-menu">
+  <div v-if="user" ref="rootRef" class="account-menu" :class="props.surface">
     <button
       class="account-button"
       type="button"
@@ -57,6 +74,9 @@ onUnmounted(() => {
     >
       <span class="avatar" aria-hidden="true">{{ user.initials }}</span>
       <span class="account-name">{{ user.name }}</span>
+      <svg v-if="props.surface === 'glass'" class="chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path d="M4 6.2 8 10.2 12 6.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
     </button>
     <div
       v-if="isOpen"
@@ -65,6 +85,15 @@ onUnmounted(() => {
       role="menu"
     >
       <p class="dropdown-note">{{ user.label }}</p>
+      <button
+        v-for="item in props.extra"
+        :key="item.id"
+        type="button"
+        role="menuitem"
+        @click="onPick(item.id)"
+      >
+        {{ item.label }}
+      </button>
       <button type="button" role="menuitem" @click="onAccountInfo">帳號資訊</button>
       <button type="button" role="menuitem" @click="onLogout">登出</button>
     </div>
@@ -119,13 +148,71 @@ onUnmounted(() => {
 
 .account-dropdown {
   position: absolute;
-  top: calc(100% + 0.4rem);
+  top: calc(100% + 8px);
   right: 0;
   z-index: 20;
   min-width: 11rem;
-  padding: 0.45rem;
+  padding: 8px;
   border: 1px solid var(--color-border);
+  border-radius: 12px;
   background: var(--color-background-soft);
+}
+
+.glass .account-button {
+  gap: 0.4rem;
+  min-height: 2.15rem;
+  padding: 0.15rem 0.55rem 0.15rem 0.18rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-cream);
+  color: var(--ink-dark);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 19, 0.16);
+}
+
+.glass .account-button:hover,
+.glass .account-button:focus-visible {
+  border-color: transparent;
+  background: var(--paper-aged);
+}
+
+.glass .account-button:focus-visible {
+  outline-color: var(--sunlight-gold);
+}
+
+.glass .avatar {
+  width: 1.7rem;
+  height: 1.7rem;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.glass .account-name {
+  font-size: 0.92rem;
+  letter-spacing: 0.04em;
+}
+
+.glass .chevron {
+  flex: none;
+  color: var(--ink-dark);
+  opacity: 0.72;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.glass .account-button[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.glass .account-dropdown {
+  border-color: rgba(229, 185, 107, 0.45);
+  background: var(--paper-cream);
+}
+
+.glass .dropdown-note,
+.glass .account-dropdown button {
+  color: var(--ink-dark);
 }
 
 .dropdown-note {

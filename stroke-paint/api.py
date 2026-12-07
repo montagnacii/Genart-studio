@@ -1,7 +1,11 @@
 """給 Vue 前端用的逐筆繪製接口。
 
-在 stroke-paint 目錄啟動:
+本機在 stroke-paint 目錄啟動:
   .venv\\Scripts\\python.exe -m uvicorn api:app --host 127.0.0.1 --port 8000
+
+Render 啟動:
+  uvicorn api:app --host 0.0.0.0 --port $PORT
+跨域來源用環境變數 ALLOWED_ORIGINS，以逗號分隔。未設定時只允許本機 Vite。
 """
 
 from __future__ import annotations
@@ -21,21 +25,31 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_VIDEO_BYTES = 80 * 1024 * 1024
 ALLOWED_SUFFIX = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
+LOCAL_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+]
+
+
+def allowed_origins() -> list[str]:
+    raw = os.environ.get("ALLOWED_ORIGINS", "")
+    origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+    return origins or LOCAL_ORIGINS
+
+
 app = FastAPI(title="Stroke Paint")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
-    ],
+    allow_origins=allowed_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
+@app.get("/health")
 @app.get("/api/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
