@@ -264,6 +264,9 @@ async function onUpload(files: File[]) {
   const saved: string[] = []
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index]
+    if (!file) {
+      continue
+    }
     uploadStatus.value = `解析中 ${index + 1}/${files.length}：${file.name}`
     try {
       await uploadArtwork(token.value, file)

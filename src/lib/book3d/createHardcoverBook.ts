@@ -142,8 +142,8 @@ export async function createHardcoverBook(
 ) {
   const textures = await loadMaps(anisotropy, maps)
   const reliefs = [leatherRelief(textures.frontCover, anisotropy), leatherRelief(textures.spine, anisotropy)]
-  const coverRelief = reliefs[0]
-  const spineRelief = reliefs[1]
+  const coverRelief = reliefs[0] ?? null
+  const spineRelief = reliefs[1] ?? null
   const { width: W, height: H, board, thickness, spineSag } = hardcoverProportions
   const inset = 0.018
   const leather = 0x3a241c

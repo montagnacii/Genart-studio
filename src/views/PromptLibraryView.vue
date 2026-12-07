@@ -882,6 +882,7 @@ function applyPreset(preset: PromptPreset) {
         thumbnailUrl: '',
         trigger: preset.characterTag,
         tags: [],
+        count: null,
       }
     : null
   const next: PickedModifier[] = []
