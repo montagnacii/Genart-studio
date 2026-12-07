@@ -115,8 +115,9 @@ function addFiles(list: FileList | File[]) {
     result: null,
   }))
   jobs.value.push(...created)
-  if (!selectedId.value) {
-    selectedId.value = created[0].id
+  const first = created[0]
+  if (!selectedId.value && first) {
+    selectedId.value = first.id
   }
   void pump()
 }
@@ -231,11 +232,15 @@ function selectByOffset(offset: number) {
   const currentId = listTab.value === 'history' ? historySelectedId.value : selectedId.value
   const index = Math.max(0, entries.findIndex((entry) => entry.id === currentId))
   const next = (index + offset + entries.length) % entries.length
-  if (listTab.value === 'history') {
-    historySelectedId.value = entries[next].id
+  const entry = entries[next]
+  if (!entry) {
     return
   }
-  selectedId.value = entries[next].id
+  if (listTab.value === 'history') {
+    historySelectedId.value = entry.id
+    return
+  }
+  selectedId.value = entry.id
 }
 
 async function copyText(text: string, hint: string) {

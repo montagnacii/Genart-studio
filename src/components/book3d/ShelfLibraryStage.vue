@@ -84,6 +84,10 @@ function phase(value: number, start: number, end: number) {
 
 const shelfTops = [0, 1.92]
 
+function shelfTop(shelf: 0 | 1) {
+  return shelfTops[shelf] ?? 0
+}
+
 function viewBox() {
   const node = canvasRef.value?.parentElement ?? canvasRef.value
   const rect = node?.getBoundingClientRect()
@@ -504,17 +508,18 @@ function seat(book: THREE.Group, present: number, span: { innerL: number; innerR
     cursor += unitThick * placements[i]!.width + ROW_GAP
   }
   const x = cursor + width / 2
-  book.position.set(x, shelfTops[place.shelf], 0)
+  const top = shelfTop(place.shelf)
+  book.position.set(x, top, 0)
   book.updateMatrixWorld(true)
   const box = bookBounds(book)
-  book.position.y += shelfTops[place.shelf] - box.min.y
+  book.position.y += top - box.min.y
   const frontTarget = -0.08 + pull * 1.7
   book.position.z += frontTarget - box.max.z
   book.updateMatrixWorld(true)
   const contact = book.userData.contact as THREE.Mesh | undefined
   if (contact) {
     contact.scale.set(width / 0.62, 1, 1)
-    contact.position.set(x, shelfTops[place.shelf] + 0.006, 0.08)
+    contact.position.set(x, top + 0.006, 0.08)
     const material = contact.material
     if (material instanceof THREE.MeshBasicMaterial) {
       material.opacity = 0.78 * (1 - pull)
