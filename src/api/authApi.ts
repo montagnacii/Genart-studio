@@ -51,6 +51,32 @@ export function registerRequest(username: string, password: string): Promise<Aut
   return postAuth('/api/auth/register', username, password)
 }
 
+export async function googleLoginRequest(idToken: string): Promise<AuthPayload> {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/auth/google'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    })
+  } catch {
+    throw new Error('連不到登入服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+
+  let payload: ApiResponse<AuthPayload> | null = null
+  try {
+    payload = (await response.json()) as ApiResponse<AuthPayload>
+  } catch {
+    payload = null
+  }
+
+  if (!response.ok || !payload?.success || !payload.data?.token) {
+    throw new Error(payload?.message || `登入服務回應 ${response.status}`)
+  }
+
+  return payload.data
+}
+
 export function toAuthUser(userId: string, username: string): AuthUser {
   const name = username.trim()
   return {

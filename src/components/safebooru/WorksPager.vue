@@ -94,7 +94,7 @@ function submit() {
 }
 
 .pager.ink p {
-  color: #111;
+  color: var(--ink-dark);
   font-size: 14px;
   font-weight: 560;
 }
@@ -103,29 +103,29 @@ function submit() {
   min-height: 36px;
   border: 0;
   border-radius: 999px;
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
   padding: 0 14px;
   font-size: 13px;
 }
 
 .pager.ink .button:hover {
-  background: #2a2a2a;
+  background: #d6a45c;
   border-color: transparent;
 }
 
 .pager.ink .button-secondary {
-  background: #ececec;
-  color: #111;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
 }
 
 .pager.ink .button-secondary:hover {
-  background: #e0e0e0;
+  background: #ddd4c4;
 }
 
 .pager.ink .button:disabled {
-  background: #ececec;
-  color: #5c5c5c;
+  background: var(--paper-aged);
+  color: var(--ink-muted);
   cursor: default;
 }
 
@@ -133,8 +133,8 @@ function submit() {
   height: 36px;
   border: 0;
   border-radius: 999px;
-  background: #ececec;
-  color: #111;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
   text-align: center;
 }
 </style>

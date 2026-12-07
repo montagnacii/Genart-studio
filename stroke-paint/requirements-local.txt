@@ -1,0 +1,4 @@
+# 本機錄影與轉檔。部署到 Render 時不要安裝這份。
+-r requirements.txt
+playwright==1.65.0
+imageio-ffmpeg==0.8.1

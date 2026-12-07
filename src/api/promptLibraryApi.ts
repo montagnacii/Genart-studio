@@ -10,9 +10,10 @@ export type PromptCharacter = {
   tag: string
   seriesName: string
   seriesTag: string
-  thumbnailUrl: string
+  thumbnailUrl: string | null
   trigger: string
   tags: string[]
+  count: number | null
 }
 
 export type PromptSeries = {
@@ -36,7 +37,7 @@ export type FacetGroup = {
 export type PromptArtist = {
   name: string
   tag: string
-  thumbnailUrl: string
+  thumbnailUrl: string | null
   count: number | null
   tier: number | null
   weightSuggestion: number | null
@@ -139,7 +140,36 @@ function authHeaders(token: string): HeadersInit {
   }
 }
 
-export function listArtists(query: { q?: string; tier?: string; page: number; size?: number }) {
+export type ArtistCategory = {
+  id: number
+  name: string
+  color: string
+  sortOrder: number
+  artistCount: number
+}
+
+export type ArtistLibrary = {
+  favoriteCount: number
+  categories: ArtistCategory[]
+}
+
+export type ArtistMark = {
+  artistSlug: string
+  favorite: boolean
+  categoryIds: number[]
+}
+
+export const ARTIST_CATEGORY_COLORS = ['#7C6CF6', '#3C8DFF', '#2F9E6B', '#E2A322', '#E25B7A', '#8D6E63']
+
+export function listArtists(query: {
+  q?: string
+  tier?: string
+  page: number
+  size?: number
+  token?: string
+  categoryId?: number
+  saved?: boolean
+}) {
   const params = new URLSearchParams({
     page: String(query.page),
     size: String(query.size ?? 36),
@@ -150,7 +180,77 @@ export function listArtists(query: { q?: string; tier?: string; page: number; si
   if (query.tier) {
     params.set('tier', query.tier)
   }
-  return request<PagePayload<PromptArtist>>(`/api/public/prompt-library/artists?${params}`)
+  if (query.categoryId != null) {
+    params.set('categoryId', String(query.categoryId))
+  }
+  if (query.saved) {
+    params.set('saved', 'true')
+  }
+  return request<PagePayload<PromptArtist>>(`/api/public/prompt-library/artists?${params}`, {
+    headers: query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
+  })
+}
+
+export function listArtistLibrary(token: string) {
+  return request<ArtistLibrary>('/api/prompt-library/artist-categories', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+}
+
+export function lookupArtistMarks(token: string, artistSlugs: string[]) {
+  return request<ArtistMark[]>('/api/prompt-library/artist-categories/marks', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs }),
+  })
+}
+
+export function toggleArtistFavorite(token: string, artistSlug: string) {
+  return request<ArtistMark>('/api/prompt-library/artist-favorites/toggle', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs: [artistSlug] }),
+  })
+}
+
+export function toggleArtistCategory(token: string, categoryId: number, artistSlug: string) {
+  return request<ArtistMark>(`/api/prompt-library/artist-categories/${categoryId}/toggle`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs: [artistSlug] }),
+  })
+}
+
+export function createArtistCategory(token: string, body: { name: string; color?: string }) {
+  return request<ArtistCategory>('/api/prompt-library/artist-categories', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateArtistCategory(token: string, id: number, body: { name?: string; color?: string }) {
+  return request<ArtistCategory>(`/api/prompt-library/artist-categories/${id}`, {
+    method: 'PATCH',
+    headers: authHeaders(token),
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteArtistCategory(token: string, id: number) {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl(`/api/prompt-library/artist-categories/${id}`), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    throw new Error('連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+  const payload = await readEnvelope<null>(response)
+  if (!response.ok || !payload?.success) {
+    throw new Error(payload?.message || `請求失敗（${response.status}）`)
+  }
 }
 
 export function listCharacters(query: {

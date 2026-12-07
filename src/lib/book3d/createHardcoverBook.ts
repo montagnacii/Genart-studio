@@ -1,13 +1,35 @@
 import * as THREE from 'three'
 import { hardcoverAssets, hardcoverProportions, type HardcoverMaps } from '@/data/hardcoverAssets'
+import { leatherRelief, type LeatherRelief } from '@/lib/book3d/leatherRelief'
 
-function leatherMaterial(map: THREE.Texture | null, fallback: number, tint = 0xfff1df) {
-  return new THREE.MeshStandardMaterial({
+function leatherMaterial(map: THREE.Texture | null, fallback: number, relief: LeatherRelief | null = null) {
+  if (map && relief) {
+    const material = new THREE.MeshPhysicalMaterial({
+      map,
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 1,
+      roughnessMap: relief.roughness,
+      metalnessMap: relief.metalness,
+      normalMap: relief.normal,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      envMapIntensity: 0.24,
+      sheen: 0.16,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0xf2d3b4),
+    })
+    material.userData.leather = true
+    return material
+  }
+  const plain = new THREE.MeshStandardMaterial({
     map,
-    color: map ? tint : fallback,
-    roughness: 0.52,
-    metalness: 0.14,
+    color: map ? 0xffffff : fallback,
+    roughness: 0.56,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
   })
+  plain.userData.leather = true
+  return plain
 }
 
 function paperMaterial(map: THREE.Texture | null, color = 0xe7dcc6) {
@@ -16,6 +38,7 @@ function paperMaterial(map: THREE.Texture | null, color = 0xe7dcc6) {
     color: map ? 0xffffff : color,
     roughness: 0.94,
     metalness: 0,
+    envMapIntensity: 0.08,
   })
 }
 
@@ -102,9 +125,10 @@ function boardMaterials(
   inner: THREE.Texture | null,
   leather: number,
   invertInner: boolean,
+  relief: LeatherRelief | null,
 ) {
   const rim = leatherMaterial(null, leather)
-  const outside = leatherMaterial(outer, leather)
+  const outside = leatherMaterial(outer, leather, relief)
   const inside = paperMaterial(inner)
   if (invertInner) {
     inside.side = THREE.FrontSide
@@ -117,6 +141,9 @@ export async function createHardcoverBook(
   maps: HardcoverMaps = hardcoverAssets,
 ) {
   const textures = await loadMaps(anisotropy, maps)
+  const reliefs = [leatherRelief(textures.frontCover, anisotropy), leatherRelief(textures.spine, anisotropy)]
+  const coverRelief = reliefs[0]
+  const spineRelief = reliefs[1]
   const { width: W, height: H, board, thickness, spineSag } = hardcoverProportions
   const inset = 0.018
   const leather = 0x3a241c
@@ -160,8 +187,9 @@ export async function createHardcoverBook(
   spineMap.offset.set(0, 0)
   spineMap.repeat.set(1, 1)
   spineMap.rotation = 0
-  const spineSkin = leatherMaterial(spineMap, leather)
+  const spineSkin = leatherMaterial(spineMap, leather, spineRelief)
   spineSkin.side = THREE.DoubleSide
+  spineSkin.normalScale.set(0.85, 0.85)
   const spineFace = new THREE.Mesh(
     new THREE.CylinderGeometry(spineR + 0.0006, spineR + 0.0006, H, 28, 1, true, thetaFront, thetaLength),
     spineSkin,
@@ -173,7 +201,7 @@ export async function createHardcoverBook(
 
   const front = new THREE.Mesh(
     new THREE.BoxGeometry(W, H, board),
-    boardMaterials(textures.frontCover, textures.pageFace, leather, false),
+    boardMaterials(textures.frontCover, textures.pageFace, leather, false, coverRelief),
   )
   front.name = 'front-cover'
   front.position.set(W / 2, 0, coverZ)
@@ -183,7 +211,7 @@ export async function createHardcoverBook(
 
   const back = new THREE.Mesh(
     new THREE.BoxGeometry(W, H, board),
-    boardMaterials(textures.backCover, textures.pageFace, leather, false),
+    boardMaterials(textures.backCover, textures.pageFace, leather, false, coverRelief),
   )
   back.name = 'back-cover'
   back.position.set(W / 2, 0, -coverZ)
@@ -217,43 +245,6 @@ export async function createHardcoverBook(
   group.add(pages)
 
   const fitted = new THREE.Box3().setFromObject(group)
-  const spinePanelMap = textures.spine.clone()
-  spinePanelMap.needsUpdate = true
-  const spinePanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(outerT * 0.98, H * 0.985),
-    new THREE.MeshStandardMaterial({
-      map: spinePanelMap,
-      color: 0xfff4e4,
-      roughness: 0.48,
-      metalness: 0.22,
-    }),
-  )
-  spinePanel.name = 'book-spine-panel'
-  spinePanel.rotation.y = Math.PI / 2
-  spinePanel.position.set(fitted.min.x - 0.004, (fitted.min.y + fitted.max.y) / 2, 0)
-  spinePanel.castShadow = true
-  group.add(spinePanel)
-
-  const gold = new THREE.MeshStandardMaterial({
-    color: 0xe6c57a,
-    roughness: 0.28,
-    metalness: 0.86,
-  })
-  const cap = 0.055
-  const goldCorners: Array<[number, number, number]> = [
-    [fitted.min.x - 0.01, fitted.max.y - cap * 0.35, fitted.max.z - cap * 0.2],
-    [fitted.min.x - 0.01, fitted.max.y - cap * 0.35, fitted.min.z + cap * 0.2],
-    [fitted.min.x - 0.01, fitted.min.y + cap * 0.35, fitted.max.z - cap * 0.2],
-    [fitted.min.x - 0.01, fitted.min.y + cap * 0.35, fitted.min.z + cap * 0.2],
-  ]
-  for (const [x, y, z] of goldCorners) {
-    const corner = new THREE.Mesh(new THREE.BoxGeometry(cap * 0.45, cap, cap), gold)
-    corner.name = 'book-gold-corner'
-    corner.position.set(x, y, z)
-    corner.castShadow = true
-    group.add(corner)
-  }
-
   const hit = new THREE.Mesh(
     new THREE.BoxGeometry(W * 0.96, H * 0.98, outerT * 2.1),
     new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
@@ -278,8 +269,10 @@ export async function createHardcoverBook(
       }
     })
     Object.values(textures).forEach((texture) => texture.dispose())
+    for (const relief of reliefs) {
+      relief?.dispose()
+    }
     edge.dispose()
-    spinePanelMap.dispose()
     topEdge.map?.dispose()
     bottomEdge.map?.dispose()
   }

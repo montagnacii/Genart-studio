@@ -62,9 +62,7 @@ function onDrop(event: DragEvent) {
 
 <style scoped>
 .uploader {
-  width: min(var(--content-width), calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 0 0 1rem;
+  width: 100%;
 }
 
 .dropzone {
@@ -73,23 +71,27 @@ function onDrop(event: DragEvent) {
   width: 100%;
   min-height: 5.5rem;
   padding: 0.9rem 1rem;
-  border: 1px dashed var(--color-border);
-  background: var(--color-background-soft);
-  color: var(--color-text);
+  border: 1px dashed rgba(229, 185, 107, 0.9);
+  border-radius: 12px;
+  background: #fffdf8;
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
   text-align: left;
+  cursor: pointer;
 }
 
 .dropzone.dragging,
 .dropzone:hover:not(:disabled) {
-  border-color: var(--color-accent);
+  background: var(--paper-aged);
 }
 
 .dropzone strong {
-  color: var(--color-heading);
+  color: var(--ink-dark);
+  font-size: 1rem;
 }
 
 .file-name {
-  color: var(--color-accent);
+  color: var(--ink-muted);
   font-size: 0.85rem;
 }
 
@@ -102,7 +104,7 @@ function onDrop(event: DragEvent) {
 }
 
 .dropzone:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--sunlight-gold);
   outline-offset: 2px;
 }
 </style>

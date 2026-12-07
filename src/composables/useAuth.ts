@@ -1,5 +1,5 @@
 import { computed, readonly, ref } from 'vue'
-import { loginRequest, registerRequest, toAuthUser } from '../api/authApi'
+import { googleLoginRequest, loginRequest, registerRequest, toAuthUser } from '../api/authApi'
 import type { AuthUser } from '../auth/types'
 
 const TOKEN_KEY = 'genart.auth.token'
@@ -77,6 +77,12 @@ export function useAuth() {
     isLoginOpen.value = false
   }
 
+  async function loginWithGoogle(idToken: string): Promise<void> {
+    const result = await googleLoginRequest(idToken)
+    persistSession(toAuthUser(result.userId, result.username), result.token)
+    isLoginOpen.value = false
+  }
+
   function logout() {
     clearSession()
     isAccountOpen.value = false
@@ -94,6 +100,7 @@ export function useAuth() {
     closeAccount,
     login,
     register,
+    loginWithGoogle,
     logout,
   }
 }

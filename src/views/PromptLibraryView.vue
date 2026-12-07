@@ -1,12 +1,22 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import markCrest from '@/assets/mark-crest.png'
 import {
+  ARTIST_CATEGORY_COLORS,
+  createArtistCategory,
+  deleteArtistCategory,
+  listArtistLibrary,
   listArtists,
   listCharacterFacets,
   listCharacters,
   listModifiers,
   listPresets,
+  lookupArtistMarks,
+  toggleArtistCategory,
+  toggleArtistFavorite,
+  updateArtistCategory,
+  type ArtistCategory,
   type ModifierGroup,
   type ModifierTag,
   type PromptArtist,
@@ -49,7 +59,6 @@ const FACET_KIND: Record<string, string> = {
 
 const DRAWER_ORDER = ['clothing', 'expression', 'pose', 'composition', 'camera', 'background'] as const
 const pageSizes = [25, 50, 100] as const
-const FAVORITE_KEY = 'genart.prompt.artistFavorites'
 const CHARACTER_FAVORITE_KEY = 'genart.prompt.characterFavorites'
 
 const { isLoggedIn, token, user, openLogin, logout } = useAuth()
@@ -73,7 +82,15 @@ const totalElements = ref(0)
 const pageTop = ref<HTMLElement | null>(null)
 
 const artists = ref<PromptArtist[]>([])
-const favoriteArtists = ref<PromptArtist[]>(readFavoriteArtists())
+const artistCategories = ref<ArtistCategory[]>([])
+const favoriteCount = ref(0)
+const marks = ref<Record<string, { favorite: boolean; categoryIds: number[] }>>({})
+const menuTag = ref<string | null>(null)
+const menuPos = ref({ top: 0, left: 0 })
+const manageOpen = ref(false)
+const categoryName = ref('')
+const categoryColor = ref(ARTIST_CATEGORY_COLORS[0])
+const categoryBusy = ref(false)
 const characters = ref<PromptCharacter[]>([])
 const favoriteCharacters = ref<PromptCharacter[]>(readFavoriteCharacters())
 const facetGroups = ref<FacetGroup[]>([])
@@ -95,13 +112,24 @@ const pickedArtists = ref<PickedArtist[]>([])
 const pickedCharacter = ref<PromptCharacter | null>(null)
 const pickedModifiers = ref<PickedModifier[]>([])
 
-const chips = computed(() => {
+const chips = computed((): { id: string; label: string; color?: string }[] => {
   if (section.value === 'artists') {
-    return [
-      { id: '', label: '全部' },
-      { id: 'fav', label: favoriteArtists.value.length ? `我的收藏 ${favoriteArtists.value.length}` : '我的收藏' },
-      { id: 'hot', label: '熱門畫師' },
-    ]
+    const items: { id: string; label: string; color?: string }[] = [{ id: '', label: '全部' }]
+    if (isLoggedIn.value) {
+      items.push({
+        id: 'fav',
+        label: favoriteCount.value ? `我的收藏 ${favoriteCount.value}` : '我的收藏',
+      })
+      for (const category of artistCategories.value) {
+        items.push({
+          id: `cat:${category.id}`,
+          label: `${category.name} ${category.artistCount}`,
+          color: category.color,
+        })
+      }
+    }
+    items.push({ id: 'hot', label: '熱門畫師' })
+    return items
   }
   if (section.value === 'characters') {
     return [{ id: '', label: '全部' }]
@@ -193,12 +221,15 @@ watch(query, () => {
 })
 
 watch(() => user.value?.id ?? 'guest', () => {
-  favoriteArtists.value = readFavoriteArtists()
   favoriteCharacters.value = readFavoriteCharacters()
-  if (section.value === 'artists' && artistChip.value === 'fav') {
+  marks.value = {}
+  menuTag.value = null
+  if (!isLoggedIn.value && (artistChip.value === 'fav' || artistChip.value.startsWith('cat:'))) {
+    artistChip.value = ''
     page.value = 1
-    applyFavoritePage()
   }
+  void loadLibrary()
+  void reload()
 })
 
 watch(section, () => {
@@ -267,6 +298,7 @@ function onPreviewKey(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onPreviewKey)
+  void loadLibrary()
   void reload()
 })
 
@@ -274,25 +306,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onPreviewKey)
 })
 
-function favoriteStorageKey() {
-  return `${FAVORITE_KEY}.${user.value?.id ?? 'guest'}`
+function markOf(tag: string) {
+  return marks.value[tag] ?? { favorite: false, categoryIds: [] as number[] }
 }
 
-function readFavoriteArtists(): PromptArtist[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(favoriteStorageKey()) || '[]') as PromptArtist[]
-    return Array.isArray(raw) ? raw.filter((item) => item?.tag) : []
-  } catch {
-    return []
-  }
-}
-
-function persistFavoriteArtists() {
-  localStorage.setItem(favoriteStorageKey(), JSON.stringify(favoriteArtists.value))
-}
-
-function isFavorite(tag: string) {
-  return favoriteArtists.value.some((item) => item.tag === tag)
+function primaryColor(tag: string) {
+  const id = markOf(tag).categoryIds[0]
+  return artistCategories.value.find((item) => item.id === id)?.color ?? ''
 }
 
 function characterFavoriteKey() {
@@ -323,33 +343,127 @@ function toggleCharacterFavorite(character: PromptCharacter) {
   persistFavoriteCharacters()
 }
 
-function toggleFavorite(artist: PromptArtist) {
-  favoriteArtists.value = isFavorite(artist.tag)
-    ? favoriteArtists.value.filter((item) => item.tag !== artist.tag)
-    : [artist, ...favoriteArtists.value]
-  persistFavoriteArtists()
+async function loadLibrary() {
+  if (!token.value) {
+    artistCategories.value = []
+    favoriteCount.value = 0
+    return
+  }
+  try {
+    const library = await listArtistLibrary(token.value)
+    artistCategories.value = library.categories
+    favoriteCount.value = library.favoriteCount
+    if (artistChip.value.startsWith('cat:')) {
+      const id = Number(artistChip.value.slice(4))
+      if (!library.categories.some((item) => item.id === id)) {
+        artistChip.value = ''
+        void reload()
+      }
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '讀取群組失敗'
+  }
+}
+
+async function refreshMarks() {
+  if (!token.value || !artists.value.length) {
+    marks.value = {}
+    return
+  }
+  const rows = await lookupArtistMarks(token.value, artists.value.map((item) => item.tag))
+  const next: Record<string, { favorite: boolean; categoryIds: number[] }> = {}
+  for (const row of rows) {
+    next[row.artistSlug] = { favorite: row.favorite, categoryIds: row.categoryIds }
+  }
+  marks.value = next
+}
+
+function rememberMark(mark: { artistSlug: string; favorite: boolean; categoryIds: number[] }) {
+  marks.value = {
+    ...marks.value,
+    [mark.artistSlug]: { favorite: mark.favorite, categoryIds: mark.categoryIds },
+  }
+}
+
+async function onFavorite(artist: PromptArtist) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  rememberMark(await toggleArtistFavorite(token.value, artist.tag))
+  await loadLibrary()
   if (artistChip.value === 'fav') {
-    applyFavoritePage()
+    void reload()
   }
 }
 
-function matchingFavorites() {
-  const needle = query.value.trim().toLowerCase()
-  if (!needle) {
-    return favoriteArtists.value
+function openFolder(artist: PromptArtist, event: MouseEvent) {
+  if (!token.value) {
+    openLogin()
+    return
   }
-  return favoriteArtists.value.filter((item) => `${item.tag} ${item.name}`.toLowerCase().includes(needle))
+  if (menuTag.value === artist.tag) {
+    menuTag.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuPos.value = {
+    top: rect.bottom + 8,
+    left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
+  }
+  menuTag.value = artist.tag
 }
 
-function applyFavoritePage() {
-  const all = matchingFavorites()
-  totalElements.value = all.length
-  totalPages.value = all.length === 0 ? 0 : Math.ceil(all.length / pageSize.value)
-  if (totalPages.value > 0 && page.value > totalPages.value) {
-    page.value = totalPages.value
+async function onToggleCategory(categoryId: number) {
+  if (!token.value || !menuTag.value) {
+    return
   }
-  const start = (page.value - 1) * pageSize.value
-  artists.value = all.slice(start, start + pageSize.value)
+  rememberMark(await toggleArtistCategory(token.value, categoryId, menuTag.value))
+  await loadLibrary()
+  if (artistChip.value === `cat:${categoryId}`) {
+    void reload()
+  }
+}
+
+async function addCategory() {
+  if (!token.value || categoryBusy.value) {
+    return
+  }
+  categoryBusy.value = true
+  try {
+    await createArtistCategory(token.value, { name: categoryName.value, color: categoryColor.value })
+    categoryName.value = ''
+    categoryColor.value = ARTIST_CATEGORY_COLORS[artistCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+    await loadLibrary()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '新增群組失敗'
+  } finally {
+    categoryBusy.value = false
+  }
+}
+
+async function renameCategory(category: ArtistCategory, name: string) {
+  if (!token.value || name.trim() === category.name) {
+    return
+  }
+  await updateArtistCategory(token.value, category.id, { name })
+  await loadLibrary()
+}
+
+async function recolorCategory(category: ArtistCategory, color: string) {
+  if (!token.value || color === category.color) {
+    return
+  }
+  await updateArtistCategory(token.value, category.id, { color })
+  await loadLibrary()
+}
+
+async function removeCategory(category: ArtistCategory) {
+  if (!token.value) {
+    return
+  }
+  await deleteArtistCategory(token.value, category.id)
+  await loadLibrary()
 }
 
 function weighted(tag: string, weight: number) {
@@ -449,6 +563,13 @@ async function writeClipboard(text: string) {
   }
 }
 
+function hasThumbnail(url: string | null | undefined) {
+  if (!url || !url.trim()) {
+    return false
+  }
+  return !/\/thumbs\/(?:\.webp)?$/.test(url)
+}
+
 function artistPromptText(artist: PromptArtist) {
   return artist.tag.replaceAll('_', ' ')
 }
@@ -512,6 +633,10 @@ function nudgeModifier(tagEn: string, category: string, direction: number) {
 }
 
 function selectChip(id: string) {
+  if ((id === 'fav' || id.startsWith('cat:')) && !isLoggedIn.value) {
+    openLogin()
+    return
+  }
   if (section.value === 'artists') {
     artistChip.value = id
   } else if (section.value === 'characters' && id === '') {
@@ -643,13 +768,25 @@ async function reload() {
   error.value = ''
   loading.value = true
   try {
-    if (section.value === 'artists' && artistChip.value === 'fav') {
-      applyFavoritePage()
-    } else if (section.value === 'artists') {
+    if (section.value === 'artists') {
+      const chip = artistChip.value
+      const categoryId = chip.startsWith('cat:') ? Number(chip.slice(4)) : undefined
       applyServerPage(
-        await listArtists({ q: query.value, page: page.value, size: pageSize.value }),
+        await listArtists({
+          q: query.value,
+          page: page.value,
+          size: pageSize.value,
+          token: token.value ?? undefined,
+          categoryId,
+          saved: chip === 'fav',
+        }),
         'artists',
       )
+      if (token.value) {
+        await refreshMarks()
+      } else {
+        marks.value = {}
+      }
     } else if (section.value === 'characters') {
       applyServerPage(
         await listCharacters({
@@ -791,7 +928,10 @@ function brokenImage(event: Event) {
   <div class="bench">
     <header class="mast">
       <div class="nav-row">
-        <RouterLink class="mark" to="/" aria-label="回館廳">G</RouterLink>
+        <RouterLink class="mark" to="/" aria-label="回館廳">
+          <img :src="markCrest" alt="">
+        </RouterLink>
+        <RouterLink class="to-analyze" to="/analyze">圖片解析</RouterLink>
         <div class="chips" role="tablist" aria-label="提示詞分區">
           <button type="button" :class="{ on: section === 'artists' }" @click="section = 'artists'">畫師</button>
           <button type="button" :class="{ on: section === 'characters' }" @click="section = 'characters'">角色</button>
@@ -822,7 +962,15 @@ function brokenImage(event: Event) {
         <div v-if="filterOpen" class="filter">
           <p>篩選</p>
           <button type="button" @click="selectChip(''); filterOpen = false">全部</button>
-          <button v-if="section === 'artists'" type="button" @click="selectChip('fav'); filterOpen = false">我的收藏</button>
+          <button v-if="section === 'artists' && isLoggedIn" type="button" @click="selectChip('fav'); filterOpen = false">我的收藏</button>
+          <button
+            v-for="category in section === 'artists' && isLoggedIn ? artistCategories : []"
+            :key="category.id"
+            type="button"
+            @click="selectChip(`cat:${category.id}`); filterOpen = false"
+          >
+            {{ category.name }}
+          </button>
         </div>
       </form>
     </header>
@@ -873,6 +1021,7 @@ function brokenImage(event: Event) {
           :class="{ on: chipActive(chip.id) }"
           @click="selectChip(chip.id)"
         >
+          <i v-if="chip.color" class="chip-dot" :style="{ background: chip.color }"></i>
           {{ chip.label }}
         </button>
       </nav>
@@ -925,11 +1074,20 @@ function brokenImage(event: Event) {
         <p v-if="loading" class="empty">正在讀取圖庫…</p>
 
         <div v-else-if="section === 'artists'" class="masonry">
-          <article v-for="artist in artists" :key="artist.tag" class="card" :class="{ picked: artistSelected(artist.tag) }">
+          <article
+            v-for="artist in artists"
+            :key="artist.tag"
+            class="card"
+            :class="{ picked: artistSelected(artist.tag), 'no-thumb': !hasThumbnail(artist.thumbnailUrl) }"
+          >
             <div class="frame">
-              <img :src="artist.thumbnailUrl" :alt="artist.name" @error="brokenImage" />
+              <img v-if="hasThumbnail(artist.thumbnailUrl)" :src="artist.thumbnailUrl!" :alt="artist.name" @error="brokenImage" />
+              <div v-else class="placeholder">
+                <strong>{{ artist.name }}</strong>
+                <span>{{ (artist.count ?? 0).toLocaleString() }} 張</span>
+              </div>
               <span v-if="artist.tier" class="tier">T{{ artist.tier }}</span>
-              <button class="ov-full edge" type="button" aria-label="原圖" @click.stop="openArtistPreview(artist)">
+              <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openArtistPreview(artist)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                 </svg>
@@ -937,18 +1095,31 @@ function brokenImage(event: Event) {
               <button
                 class="love in-frame"
                 type="button"
-                :aria-pressed="isFavorite(artist.tag)"
-                :aria-label="isFavorite(artist.tag) ? '取消收藏' : '收藏'"
-                @click.stop="toggleFavorite(artist)"
+                :aria-pressed="markOf(artist.tag).favorite"
+                :aria-label="markOf(artist.tag).favorite ? '取消收藏' : '收藏'"
+                @click.stop="onFavorite(artist)"
               >
-                {{ isFavorite(artist.tag) ? '♥' : '♡' }}
+                {{ markOf(artist.tag).favorite ? '♥' : '♡' }}
+              </button>
+              <button
+                class="folder"
+                type="button"
+                :aria-label="primaryColor(artist.tag) ? '已分類' : '加入群組'"
+                @click.stop="openFolder(artist, $event)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    :fill="primaryColor(artist.tag) || '#fff'"
+                    d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"
+                  />
+                </svg>
               </button>
               <div class="artist-actions">
                 <button type="button" @click.stop="toggleArtist(artist)">
                   {{ artistSelected(artist.tag) ? '✓ 已加入' : '加入 Prompt' }}
                 </button>
                 <button type="button" @click.stop="copyArtistPrompt(artist)">
-                  {{ copiedKey === `${artist.tag}:artist` ? '已複製' : copiedKey === `${artist.tag}:artist-fail` ? '複製失敗' : '複製 Prompt' }}
+                  {{ copiedKey === `${artist.tag}:artist` ? '已複製' : copiedKey === `${artist.tag}:artist-fail` ? '複製失敗' : (hasThumbnail(artist.thumbnailUrl) ? '複製 Prompt' : '複製 Trigger') }}
                 </button>
               </div>
             </div>
@@ -960,6 +1131,7 @@ function brokenImage(event: Event) {
             </div>
           </article>
           <p v-if="artistChip === 'fav' && !artists.length" class="empty">還沒有收藏的畫師。在卡片上按 ♡ 就能加入這裡。</p>
+          <p v-else-if="artistChip.startsWith('cat:') && !artists.length" class="empty">這個群組還沒有繪師。點卡片上的圓點就能加入。</p>
         </div>
 
         <div v-else-if="section === 'characters'" class="masonry characters">
@@ -967,10 +1139,28 @@ function brokenImage(event: Event) {
             v-for="character in characters"
             :key="character.tag"
             class="card"
-            :class="{ picked: pickedCharacter?.tag === character.tag }"
+            :class="{ picked: pickedCharacter?.tag === character.tag, 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
           >
             <div class="frame">
-              <img :src="character.thumbnailUrl" :alt="character.name" @error="brokenImage" />
+              <img
+                v-if="hasThumbnail(character.thumbnailUrl)"
+                :src="character.thumbnailUrl!"
+                :alt="character.name"
+                @error="brokenImage"
+              />
+              <div v-else class="placeholder">
+                <strong>{{ character.name }}</strong>
+                <span>{{ character.seriesName || character.seriesTag }}</span>
+                <span>{{ (character.count ?? 0).toLocaleString() }} 張</span>
+                <div class="placeholder-actions">
+                  <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
+                    {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
+                  </button>
+                  <button type="button" @click.stop="copyCharacterText(character, 'all')">
+                    {{ copiedKey === `${character.tag}:all` ? '已複製' : copiedKey === `${character.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
+                  </button>
+                </div>
+              </div>
               <div class="card-overlay">
                 <p class="ov-label">TRIGGER</p>
                 <p class="ov-trigger">{{ character.trigger || character.tag.replaceAll('_', ' ') }}</p>
@@ -995,6 +1185,7 @@ function brokenImage(event: Event) {
                 </div>
               </div>
               <button
+                v-if="isLoggedIn"
                 class="love in-frame"
                 type="button"
                 :aria-pressed="isCharacterFavorite(character.tag)"
@@ -1003,7 +1194,7 @@ function brokenImage(event: Event) {
               >
                 {{ isCharacterFavorite(character.tag) ? '♥' : '♡' }}
               </button>
-              <button class="ov-full edge" type="button" aria-label="原圖" @click.stop="previewArtist = null; previewCharacter = character">
+              <button class="ov-full edge" :class="{ solo: !isLoggedIn }" type="button" aria-label="原圖" @click.stop="previewArtist = null; previewCharacter = character">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                 </svg>
@@ -1061,7 +1252,67 @@ function brokenImage(event: Event) {
     </div>
 
     <button v-if="!drawerOpen" class="fab" type="button" @click="drawerOpen = true">組裝 Prompt</button>
-    <aside v-else class="drawer" aria-label="Prompt 組裝">
+
+    <div v-if="menuTag" class="pop-backdrop" @click="menuTag = null">
+      <div class="folder-pop" :style="{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }" @click.stop>
+        <p v-if="!artistCategories.length" class="pop-empty">還沒有群組</p>
+        <button
+          v-for="category in artistCategories"
+          :key="category.id"
+          type="button"
+          :class="{ on: markOf(menuTag).categoryIds.includes(category.id) }"
+          @click="onToggleCategory(category.id)"
+        >
+          <i :style="{ background: category.color }"></i>
+          <span>{{ category.name }}</span>
+          <em>{{ markOf(menuTag).categoryIds.includes(category.id) ? '✓' : '' }}</em>
+        </button>
+        <button class="manage" type="button" @click="manageOpen = true; menuTag = null">+ Manage categories</button>
+      </div>
+    </div>
+
+    <div v-if="manageOpen" class="modal-backdrop" @click.self="manageOpen = false">
+      <section class="category-modal" role="dialog" aria-labelledby="manage-title">
+        <header>
+          <h2 id="manage-title">管理群組</h2>
+          <button type="button" @click="manageOpen = false">關閉</button>
+        </header>
+        <form @submit.prevent="addCategory">
+          <input v-model="categoryName" maxlength="40" placeholder="新群組名稱" />
+          <div class="swatches">
+            <button
+              v-for="color in ARTIST_CATEGORY_COLORS"
+              :key="color"
+              type="button"
+              :class="{ on: categoryColor === color }"
+              :style="{ background: color }"
+              :aria-label="color"
+              @click="categoryColor = color"
+            ></button>
+          </div>
+          <button class="add" type="submit" :disabled="categoryBusy">新增群組</button>
+        </form>
+        <ul>
+          <li v-for="category in artistCategories" :key="category.id">
+            <input :value="category.name" maxlength="40" @change="renameCategory(category, ($event.target as HTMLInputElement).value)" />
+            <div class="swatches">
+              <button
+                v-for="color in ARTIST_CATEGORY_COLORS"
+                :key="color"
+                type="button"
+                :class="{ on: category.color === color }"
+                :style="{ background: color }"
+                :aria-label="color"
+                @click="recolorCategory(category, color)"
+              ></button>
+            </div>
+            <span>{{ category.artistCount }}</span>
+            <button type="button" @click="removeCategory(category)">刪除</button>
+          </li>
+        </ul>
+      </section>
+    </div>
+    <aside v-if="drawerOpen" class="drawer" aria-label="Prompt 組裝">
       <header>
         <strong>Prompt</strong>
         <button type="button" @click="drawerOpen = false">收合</button>
@@ -1101,7 +1352,12 @@ function brokenImage(event: Event) {
 
     <div v-if="previewCharacter || previewArtist" class="sheet preview-sheet" @click.self="previewCharacter = null; previewArtist = null">
       <figure v-if="previewCharacter" class="preview" role="dialog" aria-modal="true" :aria-label="previewCharacter.name">
-        <img :src="previewCharacter.thumbnailUrl" :alt="previewCharacter.name" />
+        <img v-if="hasThumbnail(previewCharacter.thumbnailUrl)" :src="previewCharacter.thumbnailUrl!" :alt="previewCharacter.name" />
+        <div v-else class="placeholder preview-placeholder">
+          <strong>{{ previewCharacter.name }}</strong>
+          <span>{{ previewCharacter.seriesName || previewCharacter.seriesTag }}</span>
+          <span>{{ (previewCharacter.count ?? 0).toLocaleString() }} 張</span>
+        </div>
         <figcaption>
           <strong>{{ previewCharacter.name }}</strong>
           <span>{{ previewCharacter.seriesName || previewCharacter.tag }}</span>
@@ -1110,20 +1366,27 @@ function brokenImage(event: Event) {
           <button type="button" @click="copyCharacterText(previewCharacter, 'trigger')">
             {{ copiedKey === `${previewCharacter.tag}:trigger` ? '已複製' : copiedKey === `${previewCharacter.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
           </button>
+          <button v-if="!hasThumbnail(previewCharacter.thumbnailUrl)" type="button" @click="copyCharacterText(previewCharacter, 'all')">
+            {{ copiedKey === `${previewCharacter.tag}:all` ? '已複製' : copiedKey === `${previewCharacter.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
+          </button>
           <button type="button" @click="chooseCharacter(previewCharacter)">
             {{ pickedCharacter?.tag === previewCharacter.tag ? '✓ 已加入' : '加入 Prompt' }}
           </button>
         </div>
       </figure>
       <figure v-else-if="previewArtist" class="preview" role="dialog" aria-modal="true" :aria-label="previewArtist.name">
-        <img :src="previewArtist.thumbnailUrl" :alt="previewArtist.name" />
+        <img v-if="hasThumbnail(previewArtist.thumbnailUrl)" :src="previewArtist.thumbnailUrl!" :alt="previewArtist.name" />
+        <div v-else class="placeholder preview-placeholder">
+          <strong>{{ previewArtist.name }}</strong>
+          <span>{{ (previewArtist.count ?? 0).toLocaleString() }} 張</span>
+        </div>
         <figcaption>
           <strong>{{ previewArtist.name }}</strong>
           <span>{{ artistPromptText(previewArtist) }}</span>
         </figcaption>
         <div class="preview-actions">
           <button type="button" @click="copyArtistPrompt(previewArtist)">
-            {{ copiedKey === `${previewArtist.tag}:artist` ? '已複製' : copiedKey === `${previewArtist.tag}:artist-fail` ? '複製失敗' : '複製 Prompt' }}
+            {{ copiedKey === `${previewArtist.tag}:artist` ? '已複製' : copiedKey === `${previewArtist.tag}:artist-fail` ? '複製失敗' : (hasThumbnail(previewArtist.thumbnailUrl) ? '複製 Prompt' : '複製 Trigger') }}
           </button>
           <button type="button" @click="toggleArtist(previewArtist)">
             {{ artistSelected(previewArtist.tag) ? '✓ 已加入' : '加入 Prompt' }}
@@ -1153,15 +1416,15 @@ function brokenImage(event: Event) {
   flex-direction: column;
   height: 100svh;
   min-height: 100svh;
-  background: #fff;
-  color: #111;
-  font-family: Inter, 'Noto Sans TC', sans-serif;
+  background: var(--paper-cream);
+  color: var(--ink-dark);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
 }
 
 .mast {
   flex: none;
   padding: 16px 20px 0;
-  background: #fff;
+  background: transparent;
 }
 
 .nav-row {
@@ -1182,10 +1445,10 @@ function brokenImage(event: Event) {
   width: 40px;
   height: 40px;
   place-items: center;
-  border: 1px solid #111;
+  border: 0;
   border-radius: 999px;
-  background: #fff;
-  color: #111;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
   font-size: 14px;
   cursor: pointer;
 }
@@ -1217,16 +1480,23 @@ function brokenImage(event: Event) {
   border: 0;
   border-radius: 16px;
   background: transparent;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 12px;
   text-decoration: none;
 }
 
 .mark {
   flex: none;
-  background: #111;
-  color: #fff;
-  font-weight: 650;
+  width: 44px;
+  min-height: 44px;
+  background: transparent;
+}
+
+.mark img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
 }
 
 .rail nav {
@@ -1240,14 +1510,23 @@ function brokenImage(event: Event) {
   min-height: 40px;
   padding: 8px 10px;
   border-radius: 999px;
-  background: #f1f1f1;
+  background: var(--paper-aged);
   font-size: 13px;
   line-height: 1.3;
 }
 
+.chip-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 999px;
+  vertical-align: 1px;
+}
+
 .rail nav button.on {
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .rail .facet-head {
@@ -1270,9 +1549,9 @@ function brokenImage(event: Event) {
 }
 
 .facet {
-  border: 1px solid #111;
+  border: 1px solid rgba(30, 36, 32, 0.16);
   border-radius: 12px;
-  background: #fff;
+  background: #fffdf8;
 }
 
 .facet-head {
@@ -1283,9 +1562,9 @@ function brokenImage(event: Event) {
   justify-content: space-between;
   border: 0;
   border-radius: 12px;
-  background: #fff;
+  background: transparent;
   padding: 8px 10px;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
@@ -1300,9 +1579,9 @@ function brokenImage(event: Event) {
 .facet-badge {
   min-width: 22px;
   border-radius: 999px;
-  background: #111;
+  background: var(--sunlight-gold);
   padding: 1px 6px;
-  color: #fff;
+  color: var(--ink-dark);
   font-size: 13px;
   text-align: center;
 }
@@ -1316,11 +1595,11 @@ function brokenImage(event: Event) {
 .facet-search {
   width: 100%;
   height: 34px;
-  border: 1px solid #111;
+  border: 1px solid rgba(30, 36, 32, 0.16);
   border-radius: 8px;
-  background: #fff;
+  background: #fffdf8;
   padding: 0 10px;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 15px;
 }
 
@@ -1339,24 +1618,24 @@ function brokenImage(event: Event) {
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 6px;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 15px;
 }
 
 .facet-option.on {
-  border-color: #111;
-  background: #111;
-  color: #fff;
+  border-color: var(--sunlight-gold);
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .facet-option input {
   width: 16px;
   height: 16px;
-  accent-color: #111;
+  accent-color: var(--ink-dark);
 }
 
 .facet-option.on input {
-  accent-color: #fff;
+  accent-color: var(--ink-dark);
 }
 
 .facet-name {
@@ -1375,11 +1654,11 @@ function brokenImage(event: Event) {
   align-items: center;
   gap: 12px;
   margin: 0 20px 8px;
-  border: 1px solid #111;
+  border: 1px solid rgba(30, 36, 32, 0.16);
   border-radius: 12px;
-  background: #fff;
+  background: #fffdf8;
   padding: 8px 12px;
-  color: #111;
+  color: var(--ink-dark);
   font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
   font-size: 16px;
 }
@@ -1399,19 +1678,19 @@ function brokenImage(event: Event) {
 
 .active-chips button,
 .clear-all {
-  border: 1px solid #111;
+  border: 1px solid rgba(30, 36, 32, 0.16);
   border-radius: 999px;
-  background: #fff;
+  background: #fffdf8;
   padding: 4px 10px;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 15px;
   cursor: pointer;
 }
 
 .clear-all {
   flex: none;
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .rail-foot {
@@ -1435,16 +1714,16 @@ function brokenImage(event: Event) {
   align-items: center;
   margin-top: 12px;
   padding: 0 8px 0 18px;
-  border: 1px solid #111;
+  border: 1px solid rgba(229, 185, 107, 0.85);
   border-radius: 999px;
-  background: #fff;
+  background: #fffdf8;
 }
 
 .search input {
   width: 100%;
   border: 0;
   background: transparent;
-  color: #111;
+  color: var(--ink-dark);
   font: inherit;
   outline: none;
 }
@@ -1466,7 +1745,7 @@ function brokenImage(event: Event) {
   width: 20px;
   height: 20px;
   fill: none;
-  stroke: #111;
+  stroke: var(--ink-dark);
   stroke-width: 1.8;
   stroke-linecap: round;
 }
@@ -1477,9 +1756,9 @@ function brokenImage(event: Event) {
   position: absolute;
   z-index: 6;
   padding: 10px;
-  border: 1px solid #ececec;
+  border: 1px solid rgba(30, 36, 32, 0.12);
   border-radius: 16px;
-  background: #fff;
+  background: #fffdf8;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
 }
 
@@ -1498,7 +1777,7 @@ function brokenImage(event: Event) {
 .dialog button {
   border: 0;
   border-radius: 999px;
-  background: #f6f6f6;
+  background: var(--paper-aged);
   padding: 8px 12px;
   text-align: left;
   cursor: pointer;
@@ -1511,12 +1790,13 @@ function brokenImage(event: Event) {
 .guest {
   width: auto;
   padding: 0 14px;
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .avatar {
-  background: #e9e9e9;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
   font-weight: 650;
 }
 
@@ -1524,6 +1804,21 @@ function brokenImage(event: Event) {
   top: 48px;
   right: 0;
   width: 180px;
+}
+
+.to-analyze {
+  flex: none;
+  border-radius: 999px;
+  background: var(--paper-aged);
+  padding: 8px 14px;
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.to-analyze:hover {
+  background: var(--sunlight-gold);
 }
 
 .chips {
@@ -1537,14 +1832,14 @@ function brokenImage(event: Event) {
   flex: none;
   border: 0;
   border-radius: 999px;
-  background: #f1f1f1;
+  background: var(--paper-aged);
   padding: 8px 14px;
   cursor: pointer;
 }
 
 .chips button.on {
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .banner {
@@ -1579,7 +1874,7 @@ function brokenImage(event: Event) {
 }
 
 .card.picked .frame {
-  outline: 2px solid #111;
+  outline: 2px solid var(--sunlight-gold);
   outline-offset: 3px;
 }
 
@@ -1605,6 +1900,51 @@ function brokenImage(event: Event) {
   object-position: center;
 }
 
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 16px;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
+}
+
+.placeholder strong,
+.placeholder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeholder span {
+  color: #57534e;
+  font-size: 13px;
+}
+
+.card.no-thumb .artist-actions {
+  opacity: 1;
+}
+
+.placeholder-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.placeholder-actions button {
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+  padding: 4px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .masonry.characters {
   gap: 8px 16px;
 }
@@ -1628,6 +1968,14 @@ function brokenImage(event: Event) {
 .ov-full.edge {
   top: 40px;
   opacity: 0;
+}
+
+.ov-full.edge.solo {
+  top: 8px;
+}
+
+.ov-full.edge.lower {
+  top: 72px;
 }
 
 .card:hover .ov-full.edge,
@@ -1676,9 +2024,11 @@ function brokenImage(event: Event) {
   width: 26px;
   height: 26px;
   place-items: center;
+  overflow: hidden;
   border: 1px solid #fff;
   border-radius: 8px;
   background: rgba(17, 17, 17, 0.35);
+  padding: 0;
   text-shadow: none;
   cursor: pointer;
 }
@@ -1883,8 +2233,8 @@ function brokenImage(event: Event) {
   top: 10px;
   right: 10px;
   border-radius: 999px;
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
   padding: 7px 12px;
   font-size: 13px;
 }
@@ -1894,7 +2244,7 @@ function brokenImage(event: Event) {
   top: 10px;
   left: 10px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--paper-cream);
   padding: 4px 8px;
   font-size: 12px;
   font-weight: 650;
@@ -1913,7 +2263,7 @@ function brokenImage(event: Event) {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 13px;
   font-weight: 560;
 }
@@ -1922,15 +2272,15 @@ function brokenImage(event: Event) {
   min-height: 36px;
   border: 0;
   border-radius: 999px;
-  background: #ececec;
+  background: var(--paper-aged);
   padding: 0 12px;
-  color: #111;
+  color: var(--ink-dark);
   cursor: pointer;
 }
 
 .page-tools button.on {
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .meta {
@@ -1951,7 +2301,7 @@ function brokenImage(event: Event) {
 .meta span,
 .preset span,
 .muted {
-  color: #767676;
+  color: var(--ink-muted);
   font-size: 13px;
 }
 
@@ -1983,7 +2333,7 @@ function brokenImage(event: Event) {
 .love {
   border: 0;
   background: transparent;
-  color: #111;
+  color: var(--ink-dark);
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
@@ -1992,6 +2342,192 @@ function brokenImage(event: Event) {
 .love.in-frame,
 .ov-full.edge {
   z-index: 2;
+}
+
+.folder {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.35);
+  padding: 0;
+  cursor: pointer;
+}
+
+.folder svg {
+  width: 16px;
+  height: 16px;
+  transform: translateX(1px);
+}
+
+.pop-backdrop,
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.modal-backdrop {
+  display: grid;
+  place-items: center;
+  background: rgba(8, 8, 8, 0.72);
+}
+
+.folder-pop,
+.category-modal {
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  background: var(--paper-cream);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.folder-pop {
+  position: fixed;
+  width: 220px;
+  padding: 6px;
+  border-radius: 12px;
+}
+
+.folder-pop button,
+.category-modal button,
+.category-modal input {
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.folder-pop button {
+  display: grid;
+  grid-template-columns: 14px 1fr 16px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 8px;
+  color: #111;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-pop button.on,
+.folder-pop button:hover {
+  background: #f3f0e8;
+}
+
+.folder-pop i,
+.swatches button {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+}
+
+.folder-pop em {
+  color: #111;
+  font-style: normal;
+}
+
+.folder-pop .manage {
+  display: block;
+  margin-top: 4px;
+  border-top: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 0;
+  text-align: left;
+}
+
+.pop-empty {
+  margin: 0;
+  padding: 8px;
+}
+
+.category-modal {
+  width: min(440px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 16px;
+}
+
+.category-modal header,
+.category-modal li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.category-modal header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.category-modal h2 {
+  margin: 0;
+  color: #111;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.category-modal form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.category-modal form input {
+  grid-column: 1 / -1;
+}
+
+.category-modal header button,
+.category-modal .add,
+.category-modal li > button {
+  position: static;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  padding: 6px 12px;
+  color: var(--ink-dark);
+  opacity: 1;
+  cursor: pointer;
+}
+
+.category-modal input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 6px 8px;
+  color: var(--ink-dark);
+}
+
+.category-modal ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-modal li {
+  margin-top: 8px;
+}
+
+.swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.swatches button.on {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 2px;
 }
 
 .love.in-frame {
@@ -2039,18 +2575,18 @@ function brokenImage(event: Event) {
 
 .pills button {
   display: grid;
-  border: 1px solid #ececec;
+  border: 1px solid rgba(30, 36, 32, 0.12);
   border-radius: 999px;
-  background: #fff;
+  background: var(--paper-aged);
   padding: 8px 14px;
   text-align: left;
   cursor: pointer;
 }
 
 .pills button.on {
-  border-color: #111;
-  background: #111;
-  color: #fff;
+  border-color: var(--sunlight-gold);
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .pills span {
@@ -2077,7 +2613,7 @@ function brokenImage(event: Event) {
 .preset {
   padding: 14px 16px;
   border-radius: 16px;
-  background: #f7f7f7;
+  background: #fffdf8;
 }
 
 .fab {
@@ -2086,8 +2622,8 @@ function brokenImage(event: Event) {
   bottom: 24px;
   border: 0;
   border-radius: 999px;
-  background: #111;
-  color: #fff;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
   padding: 14px 18px;
   cursor: pointer;
 }
@@ -2101,8 +2637,8 @@ function brokenImage(event: Event) {
   width: min(380px, 100vw);
   height: 100svh;
   flex-direction: column;
-  border-left: 1px solid #efefef;
-  background: #fff;
+  border-left: 1px solid rgba(30, 36, 32, 0.12);
+  background: var(--paper-cream);
 }
 
 .drawer header,
@@ -2132,7 +2668,7 @@ function brokenImage(event: Event) {
 .drawer footer button {
   border: 0;
   border-radius: 999px;
-  background: #f1f1f1;
+  background: var(--paper-aged);
   padding: 6px 10px;
   cursor: pointer;
 }
@@ -2150,8 +2686,8 @@ function brokenImage(event: Event) {
 }
 
 .copy {
-  background: #111 !important;
-  color: #fff;
+  background: var(--sunlight-gold) !important;
+  color: var(--ink-dark);
 }
 
 .sheet {
@@ -2169,7 +2705,7 @@ function brokenImage(event: Event) {
   gap: 10px;
   padding: 20px;
   border-radius: 20px;
-  background: #fff;
+  background: var(--paper-cream);
 }
 
 .dialog h2 {
@@ -2178,7 +2714,7 @@ function brokenImage(event: Event) {
 }
 
 .empty {
-  color: #767676;
+  color: var(--ink-muted);
 }
 
 @media (max-width: 760px) {

@@ -62,19 +62,41 @@ const emit = defineEmits<{
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
-  width: min(var(--content-width), calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 1rem 0 1.5rem;
+  width: 100%;
+  padding: 12px 0 0;
 }
 
 .button {
   min-height: 2.4rem;
-  padding: 0.4rem 0.9rem;
+  padding: 0.4rem 0.95rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
   font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.button-secondary {
+  background: var(--paper-aged);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--sunlight-gold);
+}
+
+.button-secondary:hover:not(:disabled) {
+  background: #efe6d4;
+}
+
+.button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .button:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--sunlight-gold);
   outline-offset: 2px;
 }
 </style>

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import markCrest from '@/assets/mark-crest.png'
 import {
   clearAnalyzeHistory,
   deleteAnalyzeHistory,
@@ -294,90 +296,110 @@ onUnmounted(() => {
 
 <template>
   <section class="analyzer">
-    <header class="intro">
-      <p class="section-kicker">Analyze</p>
-      <h1>圖片解析</h1>
-      <p>不必登入。解析不會寫進伺服器資料庫。成功的結果會留在這台瀏覽器，最多 50 筆。可選檔、拖曳，或按 Ctrl+V 貼上。</p>
+    <h1 class="sr-only">圖片解析</h1>
+    <header class="mast">
+      <RouterLink class="mark" to="/" aria-label="回館廳">
+        <img :src="markCrest" alt="">
+      </RouterLink>
+      <RouterLink class="link-pill" to="/prompts">提示詞庫</RouterLink>
     </header>
-
-    <div class="layout">
-      <aside>
-        <label
-          class="drop"
-          :class="{ dragging }"
-          @dragover.prevent="dragging = true"
-          @dragleave.prevent="dragging = false"
-          @drop.prevent="dragging = false; addFiles($event.dataTransfer?.files ?? [])"
+    <div class="toolbar">
+      <label
+        class="drop"
+        :class="{ dragging }"
+        @dragover.prevent="dragging = true"
+        @dragleave.prevent="dragging = false"
+        @drop.prevent="dragging = false; addFiles($event.dataTransfer?.files ?? [])"
+      >
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+          multiple
+          @change="addFiles(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''"
         >
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-            multiple
-            @change="addFiles(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''"
-          >
-          <strong>加入圖片</strong>
-          <span>PNG、JPG、WEBP</span>
+        <strong>加入圖片</strong>
+        <span>PNG、JPG、WEBP。拖到這裡，或點擊選檔。</span>
+      </label>
+      <div class="tools">
+        <label class="mode">
+          <span>解析模式</span>
+          <select v-model="promptMode">
+            <option value="upstream_first">upstream_first</option>
+            <option value="cached_first">cached_first</option>
+          </select>
         </label>
-        <div class="mode">
-          <label>
-            prompt_mode
-            <select v-model="promptMode">
-              <option value="upstream_first">upstream_first</option>
-              <option value="cached_first">cached_first</option>
-            </select>
-          </label>
-          <button type="button" :disabled="listTab !== 'session' || !selected" @click="reanalyzeSelected">重新解析目前這張</button>
-        </div>
+        <button type="button" :disabled="listTab !== 'session' || !selected" @click="reanalyzeSelected">重新解析目前這張</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside>
         <div class="tabs" role="tablist">
           <button type="button" :class="{ active: listTab === 'session' }" @click="listTab = 'session'">本次上傳</button>
-          <button type="button" :class="{ active: listTab === 'history' }" @click="listTab = 'history'">歷史紀錄（最多 50 筆）</button>
+          <button type="button" :class="{ active: listTab === 'history' }" @click="listTab = 'history'">歷史紀錄</button>
         </div>
         <template v-if="listTab === 'session'">
           <div class="list-head">
-            <h2>本次解析清單</h2>
+            <h2>本次解析</h2>
             <button type="button" :disabled="jobs.length === 0" @click="clearJobs">清除</button>
           </div>
-          <ul>
-            <li v-for="job in jobs" :key="job.id">
-              <button type="button" :class="{ active: job.id === selectedId }" @click="selectedId = job.id">
-                <img :src="job.previewUrl" alt="">
-                <span>
-                  <strong>{{ job.name }}</strong>
-                  <em>{{ job.status === 'done' ? job.result?.source : job.status === 'error' ? '失敗' : job.status === 'running' ? '解析中' : '等待' }}</em>
-                </span>
-              </button>
-            </li>
-          </ul>
+          <div class="scroller">
+            <p v-if="jobs.length === 0" class="status">還沒有圖片。</p>
+            <ul>
+              <li v-for="job in jobs" :key="job.id">
+                <button type="button" :class="{ active: job.id === selectedId }" @click="selectedId = job.id">
+                  <img :src="job.previewUrl" :alt="job.name">
+                  <span>
+                    <strong>{{ job.name }}</strong>
+                    <em>{{ job.status === 'done' ? job.result?.source : job.status === 'error' ? '失敗' : job.status === 'running' ? '解析中' : '等待' }}</em>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
         </template>
         <template v-else>
           <label class="search">
-            搜尋檔名或正向提示詞
+            <span>搜尋檔名或正向提示詞</span>
             <input v-model="historyQuery" type="search">
           </label>
           <div class="list-head">
-            <button type="button" :disabled="history.length === 0" @click="exportHistory">匯出 JSON</button>
-            <button type="button" :disabled="history.length === 0" @click="removeAllHistory">清空全部歷史紀錄</button>
+            <h2>瀏覽器紀錄</h2>
+            <div class="actions">
+              <button type="button" :disabled="history.length === 0" @click="exportHistory">匯出 JSON</button>
+              <button type="button" :disabled="history.length === 0" @click="removeAllHistory">清空歷史</button>
+            </div>
           </div>
-          <ul>
-            <li v-for="record in filteredHistory" :key="record.id">
-              <button type="button" :class="{ active: record.id === historySelectedId }" @click="historySelectedId = record.id">
-                <img :src="record.thumbnailDataUrl" alt="">
-                <span>
-                  <strong>{{ record.fileName }}</strong>
-                  <em>{{ record.result.source || '未知' }}</em>
-                </span>
-              </button>
-              <button class="remove" type="button" aria-label="刪除這筆歷史" @click="removeHistory(record.id)">✕</button>
-            </li>
-          </ul>
-          <p v-if="filteredHistory.length === 0" class="status">沒有符合的歷史紀錄。</p>
+          <div class="scroller">
+            <p v-if="filteredHistory.length === 0" class="status">沒有符合的歷史紀錄。</p>
+            <ul>
+              <li v-for="record in filteredHistory" :key="record.id">
+                <button type="button" :class="{ active: record.id === historySelectedId }" @click="historySelectedId = record.id">
+                  <img :src="record.thumbnailDataUrl" :alt="record.fileName">
+                  <span>
+                    <strong>{{ record.fileName }}</strong>
+                    <em>{{ record.result.source || '未知' }}</em>
+                  </span>
+                </button>
+                <button class="remove" type="button" aria-label="刪除這筆歷史" @click="removeHistory(record.id)">✕</button>
+              </li>
+            </ul>
+          </div>
         </template>
       </aside>
 
       <article v-if="display">
-        <img class="preview" :src="display.imageUrl" :alt="display.name">
-        <p v-if="display.status === 'running' || display.status === 'queued'" class="status">解析中…</p>
-        <p v-else-if="display.status === 'error'" class="error">{{ display.error }}</p>
+        <figure class="preview-frame">
+          <img class="preview" :src="display.imageUrl" :alt="display.name">
+          <figcaption>{{ display.name }}</figcaption>
+        </figure>
+        <div v-if="display.status === 'running' || display.status === 'queued'" class="skeleton" aria-busy="true">
+          <span></span>
+          <span></span>
+          <span></span>
+          <p class="status">解析中</p>
+        </div>
+        <p v-else-if="display.status === 'error'" class="error" role="alert">解析失敗。{{ display.error }}</p>
         <template v-else-if="display.result">
           <p class="source">偵測架構：{{ display.result.source || '未知' }}</p>
           <p v-if="copyHint" class="hint" role="status">{{ copyHint }}</p>
@@ -398,25 +420,23 @@ onUnmounted(() => {
           <section>
             <div class="head">
               <h2>參數</h2>
-              <button type="button" @click="showRawJson = !showRawJson">{{ showRawJson ? '參數表格' : '原始 JSON' }}</button>
-              <button type="button" @click="copyText(formattedJson, '已複製 JSON')">複製完整 JSON</button>
+              <div class="actions">
+                <button type="button" @click="showRawJson = !showRawJson">{{ showRawJson ? '參數表格' : '原始 JSON' }}</button>
+                <button type="button" @click="copyText(formattedJson, '已複製 JSON')">複製完整 JSON</button>
+              </div>
             </div>
             <pre v-if="showRawJson">{{ formattedJson }}</pre>
-            <table v-else>
-              <tbody>
-                <tr v-for="row in parameterRows" :key="row.key">
-                  <th scope="row">{{ row.key }}</th>
-                  <td>
-                    <button type="button" @click="copyText(row.value, `已複製 ${row.key}`)">{{ row.value }}</button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <ul v-else class="params">
+              <li v-for="row in parameterRows" :key="row.key">
+                <span>{{ row.key }}</span>
+                <button type="button" @click="copyText(row.value, `已複製 ${row.key}`)">{{ row.value }}</button>
+              </li>
+            </ul>
           </section>
         </template>
       </article>
       <article v-else class="empty">
-        <p>左邊加入圖片後，可用 ← → 切換檢視。</p>
+        <p>選擇一張圖片，或先加入新的檔案。可用左右方向鍵切換。</p>
       </article>
     </div>
   </section>
@@ -424,57 +444,122 @@ onUnmounted(() => {
 
 <style scoped>
 .analyzer {
-  width: min(96rem, calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 2rem 0 4rem;
-  color: #1c1914;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  height: 100svh;
+  margin: 0;
+  padding: 16px 20px 20px;
+  overflow: hidden;
+  background: var(--paper-cream);
+  color: var(--ink-dark);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
 }
 
-.intro h1 {
-  margin: 0 0 0.4rem;
-  color: #1c1914;
+.mast {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
 }
 
-.intro p {
-  max-width: 40rem;
-  color: #3d3830;
+.mark,
+.link-pill {
+  color: var(--ink-dark);
+  text-decoration: none;
 }
 
-.layout {
+.mark {
   display: grid;
-  grid-template-columns: 22rem minmax(0, 1fr);
-  gap: 1.25rem;
-  margin-top: 1.25rem;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  background: transparent;
 }
 
-aside,
-article {
-  border: 1px solid #cfc6b6;
-  background: #f7f3ea;
+.mark img {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
 }
 
-aside {
-  display: grid;
-  align-content: start;
-  gap: 0.8rem;
-  padding: 0.8rem;
+.link-pill {
+  border-radius: 999px;
+  background: var(--paper-aged);
+  padding: 8px 14px;
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 15px;
+}
+
+.link-pill:hover {
+  background: var(--sunlight-gold);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.toolbar,
+.tools,
+.tabs,
+.list-head,
+.head,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.toolbar {
+  align-items: stretch;
 }
 
 .drop {
   display: grid;
-  gap: 0.2rem;
-  min-height: 5.5rem;
-  place-items: center;
-  padding: 0.8rem;
-  border: 1px dashed #8d8270;
-  background: #fffdf8;
+  flex: 1 1 20rem;
+  gap: 4px;
+  min-height: 64px;
+  place-content: center;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
   text-align: center;
   cursor: pointer;
+  transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drop:hover {
+  background: #efc77d;
+}
+
+.drop:active {
+  transform: scale(0.98);
 }
 
 .drop.dragging {
-  border-color: #8a5a12;
-  background: #fff4d8;
+  background: #e2b56a;
+}
+
+.drop strong {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.drop span {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .drop input {
@@ -485,196 +570,344 @@ aside {
   clip: rect(0 0 0 0);
 }
 
-.tabs,
-.mode,
-.list-head,
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
+.tools {
+  align-content: center;
 }
 
 .mode {
   display: grid;
+  gap: 4px;
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.mode select,
+.search input,
+button {
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  cursor: pointer;
+  transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mode select,
 button {
-  border: 1px solid #8d8270;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+button:hover,
+.mode select:hover,
+.search input:hover {
+  background: #ddd4c4;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+.mode select:focus-visible,
+.search input:focus-visible,
+.drop:focus-within {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: 22rem minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+
+aside,
+article {
+  min-height: 0;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 12px;
   background: #fffdf8;
-  color: #1c1914;
-  cursor: pointer;
 }
 
-.mode select {
-  margin-left: 0.4rem;
-  padding: 0.25rem;
-}
-
-button {
-  padding: 0.28rem 0.5rem;
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: hidden;
 }
 
 .tabs button.active {
-  background: #1c1914;
-  color: #f7f3ea;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+}
+
+.list-head,
+.head {
+  justify-content: space-between;
+}
+
+.list-head h2,
+.head h2,
+.source {
+  margin: 0;
+  color: var(--ink-dark);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 28px;
 }
 
 .search {
   display: grid;
-  gap: 0.3rem;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
 .search input {
-  padding: 0.4rem 0.5rem;
-  border: 1px solid #8d8270;
-  background: #fffdf8;
-  color: #1c1914;
+  padding: 8px 12px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
 }
 
-ul li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem;
-  align-items: center;
-}
-
-.remove {
-  padding: 0.2rem 0.4rem;
+.scroller {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
 }
 
 ul {
   display: grid;
-  gap: 0.4rem;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+ul li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
 ul button {
   display: flex;
-  gap: 0.5rem;
+  gap: 12px;
   width: 100%;
-  padding: 0.35rem;
+  padding: 8px;
   text-align: left;
 }
 
 ul button.active {
-  outline: 2px solid #8a5a12;
+  background: var(--sunlight-gold);
 }
 
-ul img,
-.preview {
-  background: #fff;
-  object-fit: contain;
+.remove {
+  padding: 8px;
 }
 
 ul img {
-  width: 3rem;
-  height: 3rem;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: var(--paper-aged);
+  object-fit: cover;
 }
 
 ul strong,
-ul em {
+ul em,
+figcaption {
   display: block;
 }
 
-ul em {
-  color: #5c5348;
+ul strong {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+ul em,
+figcaption,
+.status,
+.hint {
+  color: var(--ink-muted);
+  font-size: 12px;
   font-style: normal;
-  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 16px;
 }
 
 article {
   display: grid;
   align-content: start;
-  gap: 0.9rem;
-  padding: 1rem;
+  gap: 16px;
+  padding: 16px;
+  overflow: auto;
 }
 
-.preview {
-  width: 100%;
-  max-height: 46vh;
-}
-
-.source,
-.hint,
-.status,
-.error,
-.empty p {
+.preview-frame {
+  display: grid;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
 }
 
+.preview {
+  max-width: min(100%, 20rem);
+  max-height: 8rem;
+  border-radius: 8px;
+  background: var(--paper-aged);
+  object-fit: contain;
+}
+
+.empty {
+  place-items: center;
+  align-content: center;
+}
+
+.empty p,
+.status,
+.hint,
+.error,
 .source {
-  font-size: 1.05rem;
-  font-weight: 700;
+  margin: 0;
+}
+
+.empty p {
+  max-width: 28rem;
+  color: var(--ink-dark);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  text-wrap: pretty;
 }
 
 .hint {
-  color: #8a5a12;
+  color: var(--botanical-emerald);
 }
 
 .error {
-  color: #8d2a2a;
+  color: #9a3412;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 section {
   display: grid;
-  gap: 0.4rem;
-}
-
-pre,
-table {
-  margin: 0;
-  font-family: 'Microsoft JhengHei', '微軟正黑體', 'Noto Sans TC', sans-serif;
-  font-size: 16px;
-  line-height: 1.55;
+  gap: 8px;
 }
 
 pre {
-  max-height: 16rem;
+  max-height: 12rem;
+  margin: 0;
   overflow: auto;
-  padding: 0.75rem;
-  border: 1px solid #cfc6b6;
-  background: #fffdf8;
-  color: #1c1914;
+  padding: 12px;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 8px;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 16px;
+  line-height: 24px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: #fffdf8;
+.params {
+  display: grid;
+  gap: 8px;
 }
 
-th,
-td {
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid #e4dccb;
-  vertical-align: top;
-  text-align: left;
+.params li {
+  display: grid;
+  grid-template-columns: minmax(8rem, 32%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 8px;
 }
 
-th {
-  width: 32%;
-  color: #4d463c;
+.params span {
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
 }
 
-td button {
+.params button {
   padding: 0;
   border: 0;
   background: transparent;
-  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
+.skeleton {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton span {
+  display: block;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--paper-aged);
+}
+
+.skeleton span:nth-child(2) {
+  width: 80%;
+}
+
+.skeleton span:nth-child(3) {
+  width: 56%;
+}
+
 @media (max-width: 800px) {
-  .layout {
+  .analyzer {
+    height: auto;
+    min-height: 100svh;
+    overflow: visible;
+  }
+
+  .workspace {
     grid-template-columns: 1fr;
+  }
+
+  .scroller {
+    max-height: 16rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop,
+  button,
+  .mode select,
+  .search input {
+    transition: none;
   }
 }
 </style>

@@ -10,7 +10,7 @@ import AppNavbar from './components/layout/AppNavbar.vue'
 const route = useRoute()
 const isConservatory = computed(() => route.name === 'home')
 const isHardcoverLab = computed(() => route.name === 'hardcover-book')
-const isPromptBench = computed(() => route.name === 'prompts')
+const isPromptBench = computed(() => route.name === 'prompts' || route.name === 'analyze' || route.name === 'stroke-paint')
 const isBookshelf = computed(() => route.name === 'bookshelf-test')
 
 watchEffect(() => {

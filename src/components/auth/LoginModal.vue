@@ -2,7 +2,10 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 
-const { isLoginOpen, closeLogin, login, register } = useAuth()
+const { isLoginOpen, closeLogin, login, register, loginWithGoogle } = useAuth()
+
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ?? ''
+const googleButtonRef = ref<HTMLElement | null>(null)
 
 const dialogRef = ref<HTMLElement | null>(null)
 const usernameInput = ref<HTMLInputElement | null>(null)
@@ -87,6 +90,94 @@ function toggleMode() {
   formError.value = ''
 }
 
+type GoogleCredentialResponse = { credential?: string }
+
+interface GoogleIdentity {
+  accounts: {
+    id: {
+      initialize(config: {
+        client_id: string
+        callback: (response: GoogleCredentialResponse) => void
+      }): void
+      renderButton(parent: HTMLElement, options: Record<string, string | number>): void
+    }
+  }
+}
+
+declare global {
+  interface Window {
+    google?: GoogleIdentity
+  }
+}
+
+function loadGoogleScript(): Promise<void> {
+  if (window.google?.accounts?.id) {
+    return Promise.resolve()
+  }
+
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-google-gsi]')
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true })
+      existing.addEventListener('error', () => reject(new Error('無法載入 Google 登入')), { once: true })
+      return
+    }
+
+    const script = document.createElement('script')
+    script.src = 'https://accounts.google.com/gsi/client'
+    script.async = true
+    script.dataset.googleGsi = 'true'
+    script.onload = () => resolve()
+    script.onerror = () => reject(new Error('無法載入 Google 登入'))
+    document.head.appendChild(script)
+  })
+}
+
+async function renderGoogleButton() {
+  if (!googleClientId || !googleButtonRef.value) {
+    return
+  }
+
+  await loadGoogleScript()
+  const identity = window.google?.accounts?.id
+  if (!identity || !googleButtonRef.value) {
+    return
+  }
+
+  googleButtonRef.value.replaceChildren()
+  identity.initialize({
+    client_id: googleClientId,
+    callback: (response) => {
+      void onGoogleCredential(response.credential)
+    },
+  })
+  identity.renderButton(googleButtonRef.value, {
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: 320,
+  })
+}
+
+async function onGoogleCredential(idToken: string | undefined) {
+  if (!idToken || isSubmitting.value) {
+    formError.value = 'Google 沒有回傳登入憑證。'
+    return
+  }
+
+  isSubmitting.value = true
+  formError.value = ''
+  try {
+    await loginWithGoogle(idToken)
+    resetForm()
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : 'Google 登入失敗，請再試一次。'
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
 function requestClose() {
   if (isSubmitting.value) {
     return
@@ -137,6 +228,11 @@ watch(isLoginOpen, async (open) => {
     document.addEventListener('keydown', onKeydown)
     await nextTick()
     usernameInput.value?.focus()
+    try {
+      await renderGoogleButton()
+    } catch (error) {
+      formError.value = error instanceof Error ? error.message : '無法載入 Google 登入'
+    }
     return
   }
 
@@ -233,6 +329,11 @@ onUnmounted(() => {
           <button class="mode-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
             {{ mode === 'login' ? '沒有帳號？註冊' : '已有帳號？登入' }}
           </button>
+
+          <div v-if="googleClientId" class="google-block">
+            <p class="divider">或</p>
+            <div ref="googleButtonRef" class="google-button" />
+          </div>
         </form>
       </div>
     </div>
@@ -339,6 +440,22 @@ input:focus-visible {
 
 .mode-switch:hover:not(:disabled) {
   color: var(--color-heading);
+}
+
+.google-block {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: center;
+}
+
+.divider {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.google-button {
+  min-height: 2.5rem;
 }
 
 button:disabled,
