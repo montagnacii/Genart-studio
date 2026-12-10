@@ -3,7 +3,7 @@
 用法（在 stroke-paint 目錄）:
   .venv\\Scripts\\python run.py
   .venv\\Scripts\\python run.py --skip-record
-  .venv\\Scripts\\python run.py --input input\\reference.jpg --duration 204
+  .venv\\Scripts\\python run.py --input input\\reference.png --duration 204
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ def main() -> None:
         pass
 
     parser = argparse.ArgumentParser(description="產生逐筆繪畫播放器並錄成 1920x1080 H.264")
-    parser.add_argument("--input", type=Path, default=ROOT / "input" / "reference.jpg")
+    parser.add_argument("--input", type=Path, default=ROOT / "input" / "reference.png")
     parser.add_argument("--out", type=Path, default=ROOT / "output")
     parser.add_argument("--duration", type=float, default=204.0, help="整段繪製秒數，預設 3 分 24 秒")
     parser.add_argument("--seed", type=int, default=42)

@@ -10,7 +10,7 @@ import AccountMenu from '../auth/AccountMenu.vue'
 
 const router = useRouter()
 const route = useRoute()
-const { isLoggedIn, openLogin } = useAuth()
+const { isLoggedIn, isAdmin, openLogin } = useAuth()
 const archive = useArchive()
 const hardcover = useHardcoverSession()
 const { resetView } = useEquirectLook()
@@ -42,6 +42,9 @@ function onUpload() {
 
 function onSecondary(id: string) {
   moreOpen.value = false
+  if (isLoggedIn.value && !isAdmin.value && (id === 'contact' || id === 'upload')) {
+    return
+  }
   if (id === 'about') {
     archive.openOverlay('about')
     return
@@ -159,6 +162,7 @@ function onPill(id: PillId) {
             </button>
           </div>
         </div>
+        <RouterLink v-if="isAdmin" class="login" to="/admin">後台</RouterLink>
         <AccountMenu
           v-if="isLoggedIn"
           surface="glass"

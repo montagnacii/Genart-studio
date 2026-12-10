@@ -10,7 +10,6 @@ import ArtworkDetailModal from './ArtworkDetailModal.vue'
 import BookReaderModal from './BookReaderModal.vue'
 import HardcoverOverlay from './HardcoverOverlay.vue'
 import GlassNavbar from './GlassNavbar.vue'
-import LayoutTuner from './LayoutTuner.vue'
 import HotspotCaption from './HotspotCaption.vue'
 import LookControls from './LookControls.vue'
 import PanoramaSphere from './PanoramaSphere.vue'
@@ -73,7 +72,7 @@ onUnmounted(() => {
     <AllWorksModal />
     <PromptIndexModal />
     <PlaqueModal />
-    <LayoutTuner />
+    <button class="about-corner" type="button" @click="archive.openOverlay('about')">關於</button>
     <p v-if="archive.toast.value" class="toast">{{ archive.toast.value }}</p>
   </div>
 </template>
@@ -152,6 +151,20 @@ onUnmounted(() => {
   font-family: 'Noto Serif TC', serif;
   font-size: 0.95rem;
   letter-spacing: 0.42em;
+}
+
+.about-corner {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 40;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--sunlight-gold);
+  background: var(--glass-tint);
+  color: var(--ink-dark);
+  font-family: Inter, sans-serif;
+  font-size: 0.75rem;
+  cursor: pointer;
 }
 
 .toast {

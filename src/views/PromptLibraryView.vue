@@ -24,6 +24,7 @@ import {
   type FacetGroup,
   type PromptPreset,
 } from '@/api/promptLibraryApi'
+import LibraryThumb from '@/components/prompt/LibraryThumb.vue'
 import WorksPager from '@/components/safebooru/WorksPager.vue'
 import { useAuth } from '@/composables/useAuth'
 import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
@@ -924,10 +925,6 @@ function saveStep() {
   settingsOpen.value = false
 }
 
-function brokenImage(event: Event) {
-  const image = event.target as HTMLImageElement
-  image.style.visibility = 'hidden'
-}
 </script>
 
 <template>
@@ -1093,11 +1090,15 @@ function brokenImage(event: Event) {
             :class="{ picked: artistSelected(artist.tag), 'no-thumb': !hasThumbnail(artist.thumbnailUrl) }"
           >
             <div class="frame">
-              <img v-if="hasThumbnail(artist.thumbnailUrl)" :src="thumbSrc(artist.thumbnailUrl)" :alt="artist.name" @error="brokenImage" />
-              <div v-else class="placeholder">
-                <strong>{{ artist.name }}</strong>
-                <span>{{ (artist.count ?? 0).toLocaleString() }} 張</span>
-              </div>
+              <LibraryThumb
+                :src="hasThumbnail(artist.thumbnailUrl) ? thumbSrc(artist.thumbnailUrl) : ''"
+                :alt="artist.name"
+              >
+                <div class="placeholder">
+                  <strong>{{ artist.name }}</strong>
+                  <span>{{ (artist.count ?? 0).toLocaleString() }} 張</span>
+                </div>
+              </LibraryThumb>
               <span v-if="artist.tier" class="tier">T{{ artist.tier }}</span>
               <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openArtistPreview(artist)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1154,25 +1155,24 @@ function brokenImage(event: Event) {
             :class="{ picked: pickedCharacter?.tag === character.tag, 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
           >
             <div class="frame">
-              <img
-                v-if="hasThumbnail(character.thumbnailUrl)"
-                :src="thumbSrc(character.thumbnailUrl)"
+              <LibraryThumb
+                :src="hasThumbnail(character.thumbnailUrl) ? thumbSrc(character.thumbnailUrl) : ''"
                 :alt="character.name"
-                @error="brokenImage"
-              />
-              <div v-else class="placeholder">
-                <strong>{{ character.name }}</strong>
-                <span>{{ character.seriesName || character.seriesTag }}</span>
-                <span>{{ (character.count ?? 0).toLocaleString() }} 張</span>
-                <div class="placeholder-actions">
-                  <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
-                    {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
-                  </button>
-                  <button type="button" @click.stop="copyCharacterText(character, 'all')">
-                    {{ copiedKey === `${character.tag}:all` ? '已複製' : copiedKey === `${character.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
-                  </button>
+              >
+                <div class="placeholder">
+                  <strong>{{ character.name }}</strong>
+                  <span>{{ character.seriesName || character.seriesTag }}</span>
+                  <span>{{ (character.count ?? 0).toLocaleString() }} 張</span>
+                  <div class="placeholder-actions">
+                    <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
+                      {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
+                    </button>
+                    <button type="button" @click.stop="copyCharacterText(character, 'all')">
+                      {{ copiedKey === `${character.tag}:all` ? '已複製' : copiedKey === `${character.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </LibraryThumb>
               <div class="card-overlay">
                 <p class="ov-label">TRIGGER</p>
                 <p class="ov-trigger">{{ character.trigger || character.tag.replaceAll('_', ' ') }}</p>
@@ -1518,8 +1518,12 @@ function brokenImage(event: Event) {
 }
 
 .rail nav button {
+  display: flex;
   width: 100%;
   min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 8px 10px;
   border-radius: 999px;
   background: var(--paper-aged);
@@ -1528,12 +1532,11 @@ function brokenImage(event: Event) {
 }
 
 .chip-dot {
-  display: inline-block;
+  display: block;
   width: 8px;
   height: 8px;
-  margin-right: 6px;
+  flex: none;
   border-radius: 999px;
-  vertical-align: 1px;
 }
 
 .rail nav button.on {
@@ -1899,7 +1902,7 @@ function brokenImage(event: Event) {
   aspect-ratio: 297 / 445;
   border: 0;
   border-radius: 16px;
-  background: transparent;
+  background: #eae6df;
   box-shadow: 0 0 0 1px rgba(17, 17, 17, 0.08), 0 1px 2px rgba(17, 17, 17, 0.04), 0 10px 24px rgba(17, 17, 17, 0.06);
 }
 
@@ -1911,8 +1914,14 @@ function brokenImage(event: Event) {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: fill;
-  object-position: center;
+  object-fit: cover;
+  object-position: top center;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.frame img.is-loaded {
+  opacity: 1;
 }
 
 .placeholder {
@@ -1939,7 +1948,8 @@ function brokenImage(event: Event) {
   font-size: 13px;
 }
 
-.card.no-thumb .artist-actions {
+.card.no-thumb .artist-actions,
+.frame:has(.thumb-fallback) .artist-actions {
   opacity: 1;
 }
 

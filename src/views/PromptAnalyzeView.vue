@@ -131,10 +131,18 @@ async function analyze(job: AnalyzeJob, mode: PromptMode): Promise<AnalyzeResult
   const body = new FormData()
   body.append('file', job.file)
   body.append('prompt_mode', mode)
+  if (job.file.size > 5 * 1024 * 1024) {
+    throw new Error('單張圖片不可超過 5MB')
+  }
   const response = await fetch(javaApiUrl('/api/public/analyze-image-prompts'), { method: 'POST', body })
   const payload = await response.json().catch(() => null) as { success?: boolean, message?: string, data?: AnalyzeResult } | null
   if (!response.ok || !payload?.success || !payload.data) {
-    throw new Error(payload?.message || `解析失敗（${response.status}）`)
+    const fallback = response.status === 429
+      ? '請求過於頻繁，請稍後再試'
+      : response.status === 413
+        ? '單張圖片不可超過 5MB'
+        : `解析失敗（${response.status}）`
+    throw new Error(payload?.message || fallback)
   }
   return payload.data
 }

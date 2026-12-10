@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { registerChallengeRequest } from '../../api/authApi'
 import { loginPreference, useAuth } from '../../composables/useAuth'
 
 const { isLoginOpen, closeLogin, login, register, loginWithGoogle } = useAuth()
@@ -17,8 +18,8 @@ const rememberPassword = ref(loginPreference().remember)
 const usernameError = ref('')
 const passwordError = ref('')
 const formError = ref('')
-const challengeA = ref(0)
-const challengeB = ref(0)
+const challengePrompt = ref('')
+const challengeToken = ref('')
 const challengeAnswer = ref('')
 const challengeError = ref('')
 const isSubmitting = ref(false)
@@ -30,15 +31,18 @@ const submitLabel = computed(() => {
   return mode.value === 'login' ? '登入' : '建立帳號'
 })
 
-function newChallenge() {
-  challengeA.value = 2 + Math.floor(Math.random() * 8)
-  challengeB.value = 2 + Math.floor(Math.random() * 8)
-  challengeAnswer.value = ''
-}
-
-function refreshChallenge() {
-  newChallenge()
+async function loadChallenge() {
   challengeError.value = ''
+  challengeAnswer.value = ''
+  challengeToken.value = ''
+  challengePrompt.value = ''
+  try {
+    const issued = await registerChallengeRequest()
+    challengeToken.value = issued.token
+    challengePrompt.value = issued.prompt
+  } catch (error) {
+    challengeError.value = error instanceof Error ? error.message : '無法取得驗證題'
+  }
 }
 
 function resetForm() {
@@ -49,11 +53,10 @@ function resetForm() {
   usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
-  refreshChallenge()
+  challengeAnswer.value = ''
+  challengeError.value = ''
   isSubmitting.value = false
 }
-
-refreshChallenge()
 
 function validate(): boolean {
   usernameError.value = ''
@@ -63,14 +66,19 @@ function validate(): boolean {
 
   const trimmedUsername = username.value.trim()
 
+  const usernameMax = mode.value === 'register' ? 30 : 50
   if (!trimmedUsername) {
     usernameError.value = '請輸入帳號。'
-  } else if (trimmedUsername.length < 3 || trimmedUsername.length > 50) {
-    usernameError.value = '帳號長度需介於 3 到 50。'
+  } else if (trimmedUsername.length < 3 || trimmedUsername.length > usernameMax) {
+    usernameError.value = mode.value === 'register'
+      ? '帳號長度需介於 3 到 30。'
+      : '帳號長度需介於 3 到 50。'
   }
 
   if (!password.value) {
     passwordError.value = '請輸入密碼。'
+  } else if (mode.value === 'register' && (password.value.length < 8 || password.value.length > 100)) {
+    passwordError.value = '密碼長度需介於 8 到 100。'
   } else if (password.value.length < 8) {
     passwordError.value = '密碼至少需要 8 個字元。'
   }
@@ -78,12 +86,10 @@ function validate(): boolean {
   if (mode.value === 'register') {
     const raw = challengeAnswer.value.trim()
     const actual = Number(raw)
-    const expected = challengeA.value + challengeB.value
-    if (!raw) {
+    if (!challengeToken.value) {
+      challengeError.value = '驗證題尚未準備好，請稍後再試。'
+    } else if (!raw || !Number.isInteger(actual)) {
       challengeError.value = '請回答驗證題。'
-    } else if (!Number.isInteger(actual) || actual !== expected) {
-      challengeError.value = '驗證答案不正確，請重新計算。'
-      newChallenge()
     }
   }
 
@@ -100,7 +106,7 @@ async function onSubmit() {
   try {
     const account = username.value.trim()
     if (mode.value === 'register') {
-      await register(account, password.value)
+      await register(account, password.value, challengeToken.value, Number(challengeAnswer.value))
     } else {
       await login(account, password.value, rememberPassword.value)
       if (rememberPassword.value) {
@@ -110,6 +116,9 @@ async function onSubmit() {
     resetForm()
   } catch (error) {
     formError.value = error instanceof Error ? error.message : '登入失敗，請再試一次。'
+    if (mode.value === 'register') {
+      await loadChallenge()
+    }
   } finally {
     isSubmitting.value = false
   }
@@ -124,7 +133,7 @@ function toggleMode() {
   passwordError.value = ''
   formError.value = ''
   if (mode.value === 'register') {
-    refreshChallenge()
+    void loadChallenge()
   } else {
     challengeAnswer.value = ''
     challengeError.value = ''
@@ -339,7 +348,7 @@ onUnmounted(() => {
         </div>
 
         <p id="login-note" class="placeholder-note">
-          {{ mode === 'login' ? '使用已註冊的帳號登入。' : '註冊成功後會直接登入。' }}
+          {{ mode === 'login' ? '使用已註冊的帳號登入。' : '帳號 3–30 字，密碼 8–100 字。註冊成功後會直接登入。' }}
         </p>
 
         <form class="login-form" @submit.prevent="onSubmit">
@@ -375,16 +384,33 @@ onUnmounted(() => {
                 type="button"
                 :disabled="isSubmitting"
                 :aria-pressed="showPassword"
+                :aria-label="showPassword ? '隱藏密碼' : '顯示密碼'"
                 @click="showPassword = !showPassword"
               >
-                {{ showPassword ? '隱藏' : '顯示' }}
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path
+                    d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                  <circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  <path
+                    v-if="showPassword"
+                    d="M5 19 19 5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                </svg>
               </button>
             </span>
             <span v-if="passwordError" id="password-error" class="field-error">{{ passwordError }}</span>
           </label>
 
           <label v-if="mode === 'register'" class="field">
-            <span>驗證：{{ challengeA }} + {{ challengeB }} = ?</span>
+            <span>驗證：{{ challengePrompt || '…' }} = ?</span>
             <input
               v-model="challengeAnswer"
               type="text"
@@ -532,9 +558,13 @@ input:focus-visible {
 }
 
 .password-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  width: 2.75rem;
   min-height: 2.75rem;
-  padding: 0 0.9rem;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: var(--paper-aged);

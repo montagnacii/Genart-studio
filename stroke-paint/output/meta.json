@@ -1,74 +1,74 @@
 {
-  "width": 1024,
-  "height": 682,
-  "strokes": 71159,
-  "duration": 216.3271,
+  "width": 1344,
+  "height": 896,
+  "strokes": 122316,
+  "duration": 315.1407,
   "ground": "#bec3c8",
-  "player": "D:\\Genart-studio\\stroke-paint\\output\\player.html",
-  "input": "D:\\Genart-studio\\stroke-paint\\input\\reference.jpg",
+  "player": "D:\\Genart-studio\\frontEnd\\stroke-paint\\output\\player.html",
+  "input": "D:\\Genart-studio\\frontEnd\\stroke-paint\\input\\reference.png",
   "layers": [
     {
       "pass": "暗部",
-      "accepted": 172,
+      "accepted": 277,
       "rejected": 0,
-      "seconds": 0.24,
-      "mae": 44.05,
-      "width": 85.0
+      "seconds": 0.46,
+      "mae": 46.86,
+      "width": 111.6
     },
     {
       "pass": "亮部",
-      "accepted": 727,
+      "accepted": 256,
       "rejected": 0,
-      "seconds": 1.18,
-      "mae": 16.27,
-      "width": 32.0
+      "seconds": 2.63,
+      "mae": 34.49,
+      "width": 42.0
     },
     {
       "pass": "鋪墊補塊",
-      "accepted": 208,
+      "accepted": 234,
       "rejected": 0,
       "seconds": 0.07,
-      "mae": 15.55,
+      "mae": 33.41,
       "width": 16.0,
       "blocks_left": 0
     },
     {
       "pass": "中筆 8px",
       "accepted": 8000,
-      "rejected": 10102,
-      "seconds": 1.43,
-      "mae": 8.02,
-      "width": 8.0
+      "rejected": 16106,
+      "seconds": 1.92,
+      "mae": 19.54,
+      "width": 10.5
     },
     {
       "pass": "中筆 4px",
       "accepted": 10000,
-      "rejected": 14419,
-      "seconds": 1.86,
-      "mae": 5.84,
-      "width": 4.0
+      "rejected": 20486,
+      "seconds": 2.4,
+      "mae": 14.47,
+      "width": 5.2
     },
     {
       "pass": "中細筆",
-      "accepted": 20904,
-      "rejected": 18487,
-      "seconds": 3.11,
-      "mae": 4.35,
-      "width": 3.5
+      "accepted": 21049,
+      "rejected": 27329,
+      "seconds": 3.78,
+      "mae": 10.83,
+      "width": 4.6
     },
     {
       "pass": "銳利收尾",
-      "accepted": 29067,
-      "rejected": 4803,
-      "seconds": 2.93,
-      "mae": 3.34
+      "accepted": 80000,
+      "rejected": 10337,
+      "seconds": 7.94,
+      "mae": 7.85
     },
     {
       "pass": "高光點綴",
-      "accepted": 2081,
-      "rejected": 58,
-      "seconds": 0.18,
-      "mae": 3.24
+      "accepted": 2500,
+      "rejected": 55,
+      "seconds": 0.25,
+      "mae": 7.6
     }
   ],
   "requestedLayers": 5,
@@ -76,25 +76,25 @@
   "detail_brush_size": 1.25,
   "detail_loss_weight": 2.6,
   "face": [
-    517,
-    113,
-    257,
-    200
+    645,
+    107,
+    376,
+    286
   ],
-  "badgePixels": 1965,
+  "badgePixels": 22765,
   "mae": [
-    105.83,
-    44.05,
-    16.27,
-    15.55,
-    8.02,
-    5.84,
-    4.35,
-    3.34,
-    3.24
+    143.91,
+    46.86,
+    34.49,
+    33.41,
+    19.54,
+    14.47,
+    10.83,
+    7.85,
+    7.6
   ],
-  "seconds": 10.99,
-  "video": "D:\\Genart-studio\\stroke-paint\\output\\painting.mp4",
+  "seconds": 19.44,
+  "video": "D:\\Genart-studio\\frontEnd\\stroke-paint\\output\\painting.mp4",
   "encoder": "h264_nvenc",
   "gpuProfile": "discrete",
   "gpuRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Ti (0x00002482) Direct3D11 vs_5_0 ps_5_0, D3D11)"

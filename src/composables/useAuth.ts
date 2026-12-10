@@ -137,8 +137,13 @@ export function useAuth() {
     isLoginOpen.value = false
   }
 
-  async function register(username: string, password: string): Promise<void> {
-    const result = await registerRequest(username, password)
+  async function register(
+    username: string,
+    password: string,
+    challengeToken: string,
+    challengeAnswer: number,
+  ): Promise<void> {
+    const result = await registerRequest(username, password, challengeToken, challengeAnswer)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token)
     isLoginOpen.value = false
   }

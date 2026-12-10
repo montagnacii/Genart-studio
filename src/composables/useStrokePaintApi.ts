@@ -1,6 +1,6 @@
 import type { StrokePaintResponse } from '@/types/strokePaint'
 
-export const DEFAULT_DEMO_IMAGE = '/demos/stroke-paint/reference.jpg'
+export const DEFAULT_DEMO_IMAGE = '/demos/stroke-paint/reference.png'
 export const DEFAULT_DEMO_VIDEO = '/demos/stroke-paint/painting.mp4'
 
 function apiUrl(path: string): string {
@@ -83,5 +83,5 @@ export async function loadDefaultDemoFile(): Promise<File> {
     throw new Error('找不到預設範例圖')
   }
   const blob = await response.blob()
-  return new File([blob], 'reference.jpg', { type: blob.type || 'image/jpeg' })
+  return new File([blob], 'reference.png', { type: blob.type || 'image/png' })
 }
