@@ -28,6 +28,11 @@ type AnalyzeJob = {
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
 const MAX_PARALLEL = 3
 
+function javaApiUrl(path: string) {
+  const base = (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
+  return `${base}${path}`
+}
+
 const promptMode = ref<PromptMode>('upstream_first')
 const listTab = ref<'session' | 'history'>('session')
 const jobs = ref<AnalyzeJob[]>([])
@@ -126,7 +131,7 @@ async function analyze(job: AnalyzeJob, mode: PromptMode): Promise<AnalyzeResult
   const body = new FormData()
   body.append('file', job.file)
   body.append('prompt_mode', mode)
-  const response = await fetch('/api/public/analyze-image-prompts', { method: 'POST', body })
+  const response = await fetch(javaApiUrl('/api/public/analyze-image-prompts'), { method: 'POST', body })
   const payload = await response.json().catch(() => null) as { success?: boolean, message?: string, data?: AnalyzeResult } | null
   if (!response.ok || !payload?.success || !payload.data) {
     throw new Error(payload?.message || `解析失敗（${response.status}）`)
