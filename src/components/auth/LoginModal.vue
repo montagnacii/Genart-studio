@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { useAuth } from '../../composables/useAuth'
+import { loginPreference, useAuth } from '../../composables/useAuth'
 
 const { isLoginOpen, closeLogin, login, register, loginWithGoogle } = useAuth()
 
@@ -13,9 +13,14 @@ const mode = ref<'login' | 'register'>('login')
 const username = ref('')
 const password = ref('')
 const showPassword = ref(false)
+const rememberPassword = ref(loginPreference().remember)
 const usernameError = ref('')
 const passwordError = ref('')
 const formError = ref('')
+const challengeA = ref(0)
+const challengeB = ref(0)
+const challengeAnswer = ref('')
+const challengeError = ref('')
 const isSubmitting = ref(false)
 const previouslyFocused = ref<HTMLElement | null>(null)
 const submitLabel = computed(() => {
@@ -25,6 +30,17 @@ const submitLabel = computed(() => {
   return mode.value === 'login' ? '登入' : '建立帳號'
 })
 
+function newChallenge() {
+  challengeA.value = 2 + Math.floor(Math.random() * 8)
+  challengeB.value = 2 + Math.floor(Math.random() * 8)
+  challengeAnswer.value = ''
+}
+
+function refreshChallenge() {
+  newChallenge()
+  challengeError.value = ''
+}
+
 function resetForm() {
   mode.value = 'login'
   username.value = ''
@@ -33,13 +49,17 @@ function resetForm() {
   usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
+  refreshChallenge()
   isSubmitting.value = false
 }
+
+refreshChallenge()
 
 function validate(): boolean {
   usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
+  challengeError.value = ''
 
   const trimmedUsername = username.value.trim()
 
@@ -55,7 +75,19 @@ function validate(): boolean {
     passwordError.value = '密碼至少需要 8 個字元。'
   }
 
-  return !usernameError.value && !passwordError.value
+  if (mode.value === 'register') {
+    const raw = challengeAnswer.value.trim()
+    const actual = Number(raw)
+    const expected = challengeA.value + challengeB.value
+    if (!raw) {
+      challengeError.value = '請回答驗證題。'
+    } else if (!Number.isInteger(actual) || actual !== expected) {
+      challengeError.value = '驗證答案不正確，請重新計算。'
+      newChallenge()
+    }
+  }
+
+  return !usernameError.value && !passwordError.value && !challengeError.value
 }
 
 async function onSubmit() {
@@ -70,7 +102,10 @@ async function onSubmit() {
     if (mode.value === 'register') {
       await register(account, password.value)
     } else {
-      await login(account, password.value)
+      await login(account, password.value, rememberPassword.value)
+      if (rememberPassword.value) {
+        await offerBrowserPasswordSave(account, password.value)
+      }
     }
     resetForm()
   } catch (error) {
@@ -88,6 +123,12 @@ function toggleMode() {
   usernameError.value = ''
   passwordError.value = ''
   formError.value = ''
+  if (mode.value === 'register') {
+    refreshChallenge()
+  } else {
+    challengeAnswer.value = ''
+    challengeError.value = ''
+  }
 }
 
 type GoogleCredentialResponse = { credential?: string }
@@ -107,6 +148,7 @@ interface GoogleIdentity {
 declare global {
   interface Window {
     google?: GoogleIdentity
+    PasswordCredential?: new (data: { id: string; password: string; name?: string }) => Credential
   }
 }
 
@@ -151,13 +193,29 @@ async function renderGoogleButton() {
       void onGoogleCredential(response.credential)
     },
   })
+  // Google 登入按鈕必須由 Identity Services 繪製，不能自畫 G 標誌或改它的顏色、字體、文案。
+  // 允許的只有 renderButton 參數：淺底用 outline、large、continue_with，寬度用像素而不是 CSS 放大。
+  const width = Math.min(400, Math.max(240, Math.floor(googleButtonRef.value.clientWidth)))
   identity.renderButton(googleButtonRef.value, {
     theme: 'outline',
     size: 'large',
     text: 'continue_with',
     shape: 'rectangular',
-    width: 320,
+    logo_alignment: 'left',
+    width,
   })
+}
+
+async function offerBrowserPasswordSave(id: string, secret: string) {
+  const Factory = window.PasswordCredential
+  if (!Factory || !navigator.credentials?.store) {
+    return
+  }
+  try {
+    await navigator.credentials.store(new Factory({ id, password: secret, name: id }))
+  } catch {
+    // 使用者關掉瀏覽器的儲存提示時，登入本身仍然有效。
+  }
 }
 
 async function onGoogleCredential(idToken: string | undefined) {
@@ -169,7 +227,7 @@ async function onGoogleCredential(idToken: string | undefined) {
   isSubmitting.value = true
   formError.value = ''
   try {
-    await loginWithGoogle(idToken)
+    await loginWithGoogle(idToken, rememberPassword.value)
     resetForm()
   } catch (error) {
     formError.value = error instanceof Error ? error.message : 'Google 登入失敗，請再試一次。'
@@ -226,6 +284,11 @@ watch(isLoginOpen, async (open) => {
     previouslyFocused.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
     document.body.style.overflow = 'hidden'
     document.addEventListener('keydown', onKeydown)
+    const preference = loginPreference()
+    rememberPassword.value = preference.remember
+    if (preference.remember && preference.username) {
+      username.value = preference.username
+    }
     await nextTick()
     usernameInput.value?.focus()
     try {
@@ -253,7 +316,6 @@ onUnmounted(() => {
     <div
       v-if="isLoginOpen"
       class="modal-overlay"
-      @click.self="requestClose"
     >
       <div
         ref="dialogRef"
@@ -272,7 +334,7 @@ onUnmounted(() => {
             aria-label="關閉登入視窗"
             @click="requestClose"
           >
-            關閉
+            ×
           </button>
         </div>
 
@@ -321,6 +383,26 @@ onUnmounted(() => {
             <span v-if="passwordError" id="password-error" class="field-error">{{ passwordError }}</span>
           </label>
 
+          <label v-if="mode === 'register'" class="field">
+            <span>驗證：{{ challengeA }} + {{ challengeB }} = ?</span>
+            <input
+              v-model="challengeAnswer"
+              type="text"
+              inputmode="numeric"
+              name="challenge"
+              autocomplete="off"
+              :disabled="isSubmitting"
+              :aria-invalid="Boolean(challengeError)"
+              :aria-describedby="challengeError ? 'challenge-error' : undefined"
+            >
+            <span v-if="challengeError" id="challenge-error" class="field-error">{{ challengeError }}</span>
+          </label>
+
+          <label v-if="mode === 'login'" class="remember">
+            <input v-model="rememberPassword" type="checkbox" name="remember" :disabled="isSubmitting">
+            <span>記住密碼</span>
+          </label>
+
           <p v-if="formError" class="field-error" role="alert">{{ formError }}</p>
 
           <button class="button" type="submit" :disabled="isSubmitting">
@@ -348,17 +430,20 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(15, 23, 19, 0.46);
 }
 
 .modal-dialog {
   width: min(28rem, 100%);
-  max-height: min(90vh, 40rem);
+  max-height: min(90vh, 42rem);
   overflow: auto;
-  padding: 1.25rem 1.25rem 1.5rem;
-  border: 1px solid var(--color-border);
-  border-radius: 1rem;
-  background: var(--color-background-soft);
+  padding: 1.35rem 1.35rem 1.5rem;
+  border: 1px solid rgba(229, 185, 107, 0.72);
+  border-radius: 16px;
+  background: var(--paper-cream);
+  color: var(--ink-dark);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  box-shadow: 0 18px 50px rgba(15, 23, 19, 0.28);
 }
 
 .modal-header {
@@ -366,51 +451,79 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.35rem;
 }
 
 .modal-header h2 {
-  font-size: 1.4rem;
+  margin: 0;
+  color: var(--ink-dark);
+  font-size: 1.85rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.placeholder-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 1.05rem;
+}
+
+.icon-button,
+.password-toggle,
+.button,
+.mode-switch {
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
 }
 
 .icon-button {
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--color-border);
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid rgba(30, 36, 32, 0.18);
+  border-radius: 999px;
   background: transparent;
-  color: var(--color-heading);
+  color: var(--ink-dark);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .icon-button:hover:not(:disabled) {
-  border-color: var(--color-border-hover);
+  background: var(--paper-aged);
 }
 
 .icon-button:focus-visible,
 .password-toggle:focus-visible,
 .button:focus-visible,
+.mode-switch:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--sunlight-gold);
   outline-offset: 2px;
 }
 
 .login-form {
   display: grid;
   gap: 1rem;
-  margin-top: 1rem;
+  margin-top: 1.1rem;
 }
 
 .field {
   display: grid;
   gap: 0.4rem;
-  color: var(--color-heading);
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 0.95rem;
 }
 
 .field input {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-border);
-  background: var(--color-background);
-  color: var(--color-heading);
+  border: 1px solid rgba(30, 36, 32, 0.18);
+  border-radius: 10px;
+  background: #fffdf8;
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
 }
 
 .password-row {
@@ -421,10 +534,50 @@ input:focus-visible {
 .password-toggle {
   flex: 0 0 auto;
   min-height: 2.75rem;
+  padding: 0 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-aged);
+  color: var(--ink-dark);
+  cursor: pointer;
+}
+
+.password-toggle:hover:not(:disabled) {
+  background: #efe6d4;
+}
+
+.button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: #efc67d;
+}
+
+.remember {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--ink-dark);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 0.95rem;
+}
+
+.remember input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--botanical-emerald);
 }
 
 .field-error {
-  color: #e8b4b4;
+  color: #9a3412;
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
   font-size: 0.85rem;
 }
 
@@ -433,28 +586,32 @@ input:focus-visible {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--color-text-muted);
-  font-size: 0.85rem;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
   text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .mode-switch:hover:not(:disabled) {
-  color: var(--color-heading);
+  color: var(--ink-dark);
 }
 
 .google-block {
   display: grid;
   gap: 0.75rem;
-  justify-items: center;
 }
 
 .divider {
   margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.8rem;
+  color: var(--ink-muted);
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 0.85rem;
+  text-align: center;
 }
 
 .google-button {
+  width: 100%;
   min-height: 2.5rem;
 }
 

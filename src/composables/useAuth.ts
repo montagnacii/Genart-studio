@@ -1,14 +1,16 @@
 import { computed, readonly, ref } from 'vue'
-import { googleLoginRequest, loginRequest, registerRequest, toAuthUser } from '../api/authApi'
+import { googleLoginRequest, loginRequest, meRequest, registerRequest, toAuthUser } from '../api/authApi'
 import type { AuthUser } from '../auth/types'
 
 const TOKEN_KEY = 'genart.auth.token'
 const USER_KEY = 'genart.auth.user'
+const REMEMBER_KEY = 'genart.auth.remember'
+const USERNAME_KEY = 'genart.auth.username'
 
-function readStoredUser(): AuthUser | null {
-  const raw = localStorage.getItem(USER_KEY)
-  const token = localStorage.getItem(TOKEN_KEY)
-  if (!raw || !token) {
+function readPair(store: Storage): { user: AuthUser; token: string } | null {
+  const raw = store.getItem(USER_KEY)
+  const storedToken = store.getItem(TOKEN_KEY)
+  if (!raw || !storedToken) {
     return null
   }
 
@@ -17,22 +19,38 @@ function readStoredUser(): AuthUser | null {
     if (!parsed?.id || !parsed?.name) {
       return null
     }
-    return parsed
+    return {
+      user: { ...parsed, role: parsed.role === 'ADMIN' ? 'ADMIN' : 'USER' },
+      token: storedToken,
+    }
   } catch {
     return null
   }
 }
 
-const user = ref<AuthUser | null>(readStoredUser())
-const token = ref<string | null>(user.value ? localStorage.getItem(TOKEN_KEY) : null)
+function readStoredSession(): { user: AuthUser; token: string } | null {
+  const remember = localStorage.getItem(REMEMBER_KEY) !== '0'
+  return readPair(remember ? localStorage : sessionStorage) ?? readPair(localStorage) ?? readPair(sessionStorage)
+}
+
+const storedSession = readStoredSession()
+const user = ref<AuthUser | null>(storedSession?.user ?? null)
+const token = ref<string | null>(storedSession?.token ?? null)
 const isLoginOpen = ref(false)
 const isAccountOpen = ref(false)
+let rememberSession = localStorage.getItem(REMEMBER_KEY) !== '0'
 
-function persistSession(nextUser: AuthUser, nextToken: string) {
+function persistSession(nextUser: AuthUser, nextToken: string, remember = rememberSession) {
+  rememberSession = remember
+  localStorage.setItem(REMEMBER_KEY, remember ? '1' : '0')
+  const keep = remember ? localStorage : sessionStorage
+  const drop = remember ? sessionStorage : localStorage
+  drop.removeItem(USER_KEY)
+  drop.removeItem(TOKEN_KEY)
   user.value = nextUser
   token.value = nextToken
-  localStorage.setItem(USER_KEY, JSON.stringify(nextUser))
-  localStorage.setItem(TOKEN_KEY, nextToken)
+  keep.setItem(USER_KEY, JSON.stringify(nextUser))
+  keep.setItem(TOKEN_KEY, nextToken)
 }
 
 function clearSession() {
@@ -40,14 +58,54 @@ function clearSession() {
   token.value = null
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(USER_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+}
+
+export function loginPreference(): { remember: boolean; username: string } {
+  return {
+    remember: localStorage.getItem(REMEMBER_KEY) !== '0',
+    username: localStorage.getItem(USERNAME_KEY) ?? '',
+  }
 }
 
 if (!user.value) {
   clearSession()
 }
 
+let profileRefresh: Promise<void> | null = null
+
+async function refreshProfile(): Promise<void> {
+  const currentToken = token.value
+  if (!currentToken) {
+    return
+  }
+  try {
+    const profile = await meRequest(currentToken)
+    if (token.value !== currentToken) {
+      return
+    }
+    persistSession(toAuthUser(profile.userId, profile.username, profile.role), currentToken)
+  } catch (error) {
+    if (error instanceof Error && error.message === '未登入或 token 無效') {
+      clearSession()
+    }
+  }
+}
+
+export function ensureProfile(): Promise<void> {
+  if (!token.value) {
+    return Promise.resolve()
+  }
+  if (!profileRefresh) {
+    profileRefresh = refreshProfile()
+  }
+  return profileRefresh
+}
+
 export function useAuth() {
   const isLoggedIn = computed(() => user.value !== null && token.value !== null)
+  const isAdmin = computed(() => user.value?.role === 'ADMIN')
 
   function openLogin() {
     isLoginOpen.value = true
@@ -58,6 +116,9 @@ export function useAuth() {
   }
 
   function openAccount() {
+    if (user.value?.role !== 'ADMIN') {
+      return
+    }
     isAccountOpen.value = true
   }
 
@@ -65,21 +126,26 @@ export function useAuth() {
     isAccountOpen.value = false
   }
 
-  async function login(username: string, password: string): Promise<void> {
+  async function login(username: string, password: string, remember = true): Promise<void> {
     const result = await loginRequest(username, password)
-    persistSession(toAuthUser(result.userId, result.username), result.token)
+    persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
+    if (remember) {
+      localStorage.setItem(USERNAME_KEY, username)
+    } else {
+      localStorage.removeItem(USERNAME_KEY)
+    }
     isLoginOpen.value = false
   }
 
   async function register(username: string, password: string): Promise<void> {
     const result = await registerRequest(username, password)
-    persistSession(toAuthUser(result.userId, result.username), result.token)
+    persistSession(toAuthUser(result.userId, result.username, result.role), result.token)
     isLoginOpen.value = false
   }
 
-  async function loginWithGoogle(idToken: string): Promise<void> {
+  async function loginWithGoogle(idToken: string, remember = true): Promise<void> {
     const result = await googleLoginRequest(idToken)
-    persistSession(toAuthUser(result.userId, result.username), result.token)
+    persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
     isLoginOpen.value = false
   }
 
@@ -92,6 +158,7 @@ export function useAuth() {
     user: readonly(user),
     token: readonly(token),
     isLoggedIn,
+    isAdmin,
     isLoginOpen,
     isAccountOpen,
     openLogin,

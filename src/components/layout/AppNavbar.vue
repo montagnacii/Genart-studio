@@ -6,7 +6,7 @@ import brandLogo from '@/assets/brand-logo.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
 const route = useRoute()
-const { isLoggedIn, openLogin } = useAuth()
+const { isLoggedIn, isAdmin, openLogin } = useAuth()
 const isMenuOpen = ref(false)
 const isHome = computed(() => route.name === 'home')
 
@@ -29,6 +29,7 @@ function closeMenu() {
         <RouterLink to="/prompts" @click="closeMenu">提示詞庫</RouterLink>
         <RouterLink to="/works" @click="closeMenu">作品閱覽</RouterLink>
         <RouterLink to="/library" @click="closeMenu">我的圖庫</RouterLink>
+        <RouterLink v-if="isAdmin" to="/admin" @click="closeMenu">後台</RouterLink>
         <RouterLink to="/lab/stroke-paint" @click="closeMenu">逐筆繪製</RouterLink>
         <RouterLink to="/lab/hardcover-book" @click="closeMenu">立體精裝</RouterLink>
         <RouterLink

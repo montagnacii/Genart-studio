@@ -2,7 +2,6 @@
 import { computed, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AccountInfoModal from './components/auth/AccountInfoModal.vue'
-import AuthDevPanel from './components/auth/AuthDevPanel.vue'
 import LoginModal from './components/auth/LoginModal.vue'
 import AppFooter from './components/layout/AppFooter.vue'
 import AppNavbar from './components/layout/AppNavbar.vue'
@@ -27,6 +26,5 @@ watchEffect(() => {
     <AppFooter v-if="!isConservatory && !isHardcoverLab && !isPromptBench && !isBookshelf" />
     <LoginModal />
     <AccountInfoModal />
-    <AuthDevPanel v-if="!isPromptBench && !isBookshelf" />
   </div>
 </template>

@@ -1,5 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ensureProfile, useAuth } from '../composables/useAuth'
 import HomeView from '../views/HomeView.vue'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    requiresAdmin?: boolean
+  }
+}
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -66,6 +73,12 @@ const router = createRouter({
       name: 'bookshelf-test',
       component: () => import('../views/BookshelfTestView.vue'),
     },
+    {
+      path: '/admin',
+      name: 'admin',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/AdminView.vue'),
+    },
 
     {
       path: '/:pathMatch(.*)*',
@@ -73,6 +86,18 @@ const router = createRouter({
       component: () => import('../views/NotFoundView.vue'),
     },
   ],
+})
+
+router.beforeEach(async (to) => {
+  await ensureProfile()
+  if (!to.meta.requiresAdmin) {
+    return true
+  }
+  const { isAdmin } = useAuth()
+  if (!isAdmin.value) {
+    return { name: 'home' }
+  }
+  return true
 })
 
 export default router
