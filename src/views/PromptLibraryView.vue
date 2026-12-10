@@ -942,10 +942,16 @@ function brokenImage(event: Event) {
         <div class="nav-tools">
           <button type="button" class="gear" aria-label="設定" @click="settingsOpen = !settingsOpen">設</button>
           <div class="account">
-            <button v-if="isLoggedIn" type="button" class="avatar" @click="accountOpen = !accountOpen">
+            <button
+              v-if="isLoggedIn"
+              type="button"
+              class="avatar"
+              :aria-label="user?.name || '帳號'"
+              @click="accountOpen = !accountOpen"
+            >
               {{ user?.initials || '我' }}
             </button>
-            <button v-else type="button" class="guest" @click="openLogin">訪客 / 登入</button>
+            <button v-else type="button" class="guest" aria-label="訪客" @click="openLogin">訪客</button>
             <div v-if="accountOpen && isLoggedIn" class="menu">
               <p>{{ user?.name }}</p>
               <button type="button" @click="logout(); accountOpen = false">登出</button>
@@ -1788,11 +1794,14 @@ function brokenImage(event: Event) {
   position: relative;
 }
 
-.guest {
+.account .guest {
   width: auto;
-  padding: 0 14px;
+  min-width: 40px;
+  padding: 0 12px;
   background: var(--sunlight-gold);
   color: var(--ink-dark);
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .avatar {
