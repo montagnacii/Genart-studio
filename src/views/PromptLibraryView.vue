@@ -26,6 +26,7 @@ import {
 } from '@/api/promptLibraryApi'
 import WorksPager from '@/components/safebooru/WorksPager.vue'
 import { useAuth } from '@/composables/useAuth'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 type SectionId = 'artists' | 'characters' | 'modifiers' | 'presets'
 
@@ -570,6 +571,10 @@ function hasThumbnail(url: string | null | undefined) {
   return !/\/thumbs\/(?:\.webp)?$/.test(url)
 }
 
+function thumbSrc(url: string | null | undefined) {
+  return resolveThumbnailUrl(url)
+}
+
 function artistPromptText(artist: PromptArtist) {
   return artist.tag.replaceAll('_', ' ')
 }
@@ -1088,7 +1093,7 @@ function brokenImage(event: Event) {
             :class="{ picked: artistSelected(artist.tag), 'no-thumb': !hasThumbnail(artist.thumbnailUrl) }"
           >
             <div class="frame">
-              <img v-if="hasThumbnail(artist.thumbnailUrl)" :src="artist.thumbnailUrl!" :alt="artist.name" @error="brokenImage" />
+              <img v-if="hasThumbnail(artist.thumbnailUrl)" :src="thumbSrc(artist.thumbnailUrl)" :alt="artist.name" @error="brokenImage" />
               <div v-else class="placeholder">
                 <strong>{{ artist.name }}</strong>
                 <span>{{ (artist.count ?? 0).toLocaleString() }} 張</span>
@@ -1151,7 +1156,7 @@ function brokenImage(event: Event) {
             <div class="frame">
               <img
                 v-if="hasThumbnail(character.thumbnailUrl)"
-                :src="character.thumbnailUrl!"
+                :src="thumbSrc(character.thumbnailUrl)"
                 :alt="character.name"
                 @error="brokenImage"
               />
@@ -1359,7 +1364,7 @@ function brokenImage(event: Event) {
 
     <div v-if="previewCharacter || previewArtist" class="sheet preview-sheet" @click.self="previewCharacter = null; previewArtist = null">
       <figure v-if="previewCharacter" class="preview" role="dialog" aria-modal="true" :aria-label="previewCharacter.name">
-        <img v-if="hasThumbnail(previewCharacter.thumbnailUrl)" :src="previewCharacter.thumbnailUrl!" :alt="previewCharacter.name" />
+        <img v-if="hasThumbnail(previewCharacter.thumbnailUrl)" :src="thumbSrc(previewCharacter.thumbnailUrl)" :alt="previewCharacter.name" />
         <div v-else class="placeholder preview-placeholder">
           <strong>{{ previewCharacter.name }}</strong>
           <span>{{ previewCharacter.seriesName || previewCharacter.seriesTag }}</span>
@@ -1382,7 +1387,7 @@ function brokenImage(event: Event) {
         </div>
       </figure>
       <figure v-else-if="previewArtist" class="preview" role="dialog" aria-modal="true" :aria-label="previewArtist.name">
-        <img v-if="hasThumbnail(previewArtist.thumbnailUrl)" :src="previewArtist.thumbnailUrl!" :alt="previewArtist.name" />
+        <img v-if="hasThumbnail(previewArtist.thumbnailUrl)" :src="thumbSrc(previewArtist.thumbnailUrl)" :alt="previewArtist.name" />
         <div v-else class="placeholder preview-placeholder">
           <strong>{{ previewArtist.name }}</strong>
           <span>{{ (previewArtist.count ?? 0).toLocaleString() }} 張</span>

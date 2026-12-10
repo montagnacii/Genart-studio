@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { GalleryItem } from '@/api/galleryApi'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 defineProps<{
   item: GalleryItem
@@ -22,7 +23,7 @@ const emit = defineEmits<{
 <template>
   <article class="card">
     <button class="open" type="button" @click="emit('open')">
-      <img :src="item.thumbnailUrl || ''" alt="">
+      <img :src="resolveThumbnailUrl(item.thumbnailUrl)" alt="">
       <span v-if="item.itemType === 'AIGC' && isComfy(item.sourceTool)" class="badge">ComfyUI</span>
       <span class="meta">
         <span v-if="item.itemType === 'SAFEBOORU'">#{{ item.externalId || item.id }}</span>

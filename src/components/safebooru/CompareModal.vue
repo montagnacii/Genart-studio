@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, watch } from 'vue'
 import type { GalleryItem } from '@/api/galleryApi'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 const props = defineProps<{
   records: GalleryItem[]
@@ -75,7 +76,7 @@ onUnmounted(() => {
         </header>
         <div class="columns" :style="{ '--cols': String(records.length) }">
           <article v-for="record in records" :key="record.id">
-            <img :src="record.thumbnailUrl || ''" :alt="record.externalId ? `#${record.externalId}` : '比較圖'">
+            <img :src="resolveThumbnailUrl(record.thumbnailUrl)" :alt="record.externalId ? `#${record.externalId}` : '比較圖'">
             <dl>
               <div>
                 <dt>原編號</dt>
