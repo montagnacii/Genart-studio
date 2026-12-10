@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { galleryKey, type GalleryItem } from '@/api/galleryApi'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 defineProps<{
   records: GalleryItem[]
@@ -16,7 +17,7 @@ const emit = defineEmits<{
   <aside class="dock" aria-label="比較工具列">
     <ul>
       <li v-for="record in records" :key="record.id">
-        <img :src="record.thumbnailUrl || ''" alt="">
+        <img :src="resolveThumbnailUrl(record.thumbnailUrl)" alt="">
         <button type="button" :aria-label="`移除 #${record.externalId || record.id}`" @click="emit('remove', galleryKey(record))">
           ×
         </button>

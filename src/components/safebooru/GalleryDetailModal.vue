@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { GalleryItem } from '@/api/galleryApi'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 const props = defineProps<{
   item: GalleryItem | null
@@ -93,7 +94,7 @@ onUnmounted(() => {
       <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gallery-detail-title">
         <button class="close" type="button" aria-label="關閉詳情" @click="emit('close')">關閉</button>
         <figure class="stage">
-          <img :src="item.thumbnailUrl || ''" :alt="item.fileName || item.externalId || '作品'">
+          <img :src="resolveThumbnailUrl(item.thumbnailUrl)" :alt="item.fileName || item.externalId || '作品'">
         </figure>
         <aside class="facts">
           <h2 id="gallery-detail-title">{{ item.itemType === 'AIGC' ? 'AIGC 作品' : 'Safebooru' }}</h2>
