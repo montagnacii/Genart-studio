@@ -5,7 +5,8 @@
 
 Render 啟動:
   uvicorn api:app --host 0.0.0.0 --port $PORT
-跨域來源用環境變數 ALLOWED_ORIGINS，以逗號分隔。未設定時只允許本機 Vite。
+跨域來源用環境變數 ALLOWED_ORIGINS，以逗號分隔。
+資料庫用環境變數 DATABASE_URL，不把連線字串寫進程式。
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
 
 from build_strokes import analyze_image_to_strokes
 
@@ -31,12 +34,49 @@ LOCAL_ORIGINS = [
     "http://localhost:4173",
     "http://127.0.0.1:4173",
 ]
+VERCEL_ORIGIN = "https://genart-studio.vercel.app"
+_engine: Engine | None = None
 
 
 def allowed_origins() -> list[str]:
     raw = os.environ.get("ALLOWED_ORIGINS", "")
-    origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
-    return origins or LOCAL_ORIGINS
+    extra = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+    origins: list[str] = []
+    for origin in [*LOCAL_ORIGINS, VERCEL_ORIGIN, *extra]:
+        if origin not in origins:
+            origins.append(origin)
+    return origins
+
+
+def _database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
+def database_status() -> str:
+    url = _database_url()
+    if not url:
+        return "unconfigured"
+    global _engine
+    try:
+        if _engine is None:
+            _engine = create_engine(
+                url,
+                pool_pre_ping=True,
+                pool_size=1,
+                max_overflow=0,
+                pool_recycle=300,
+                connect_args={"connect_timeout": 20},
+            )
+        with _engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return "ok"
+    except Exception:
+        return "error"
 
 
 app = FastAPI(title="Stroke Paint")
@@ -51,8 +91,8 @@ app.add_middleware(
 
 @app.get("/health")
 @app.get("/api/health")
-def health() -> dict[str, bool]:
-    return {"ok": True}
+def health() -> dict[str, object]:
+    return {"ok": True, "database": database_status()}
 
 
 @app.post("/api/stroke-paint")
