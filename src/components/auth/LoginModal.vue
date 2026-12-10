@@ -148,11 +148,14 @@ interface GoogleIdentity {
       initialize(config: {
         client_id: string
         callback: (response: GoogleCredentialResponse) => void
+        use_fedcm_for_button: boolean
       }): void
       renderButton(parent: HTMLElement, options: Record<string, string | number>): void
     }
   }
 }
+
+let googleInitialized = false
 
 declare global {
   interface Window {
@@ -196,12 +199,18 @@ async function renderGoogleButton() {
   }
 
   googleButtonRef.value.replaceChildren()
-  identity.initialize({
-    client_id: googleClientId,
-    callback: (response) => {
-      void onGoogleCredential(response.credential)
-    },
-  })
+  // 只初始化一次。重複 initialize 會讓後開的視窗失效，瀏覽器也更容易擋下 popup。
+  // FedCM 由瀏覽器原生介面回傳憑證，不依賴 accounts.google.com 的彈出視窗。
+  if (!googleInitialized) {
+    identity.initialize({
+      client_id: googleClientId,
+      callback: (response) => {
+        void onGoogleCredential(response.credential)
+      },
+      use_fedcm_for_button: true,
+    })
+    googleInitialized = true
+  }
   // Google 登入按鈕必須由 Identity Services 繪製，不能自畫 G 標誌或改它的顏色、字體、文案。
   // 允許的只有 renderButton 參數：淺底用 outline、large、continue_with，寬度用像素而不是 CSS 放大。
   const width = Math.min(400, Math.max(240, Math.floor(googleButtonRef.value.clientWidth)))
@@ -437,12 +446,12 @@ onUnmounted(() => {
           <button class="mode-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
             {{ mode === 'login' ? '沒有帳號？註冊' : '已有帳號？登入' }}
           </button>
-
-          <div v-if="googleClientId" class="google-block">
-            <p class="divider">或</p>
-            <div ref="googleButtonRef" class="google-button" />
-          </div>
         </form>
+
+        <div v-if="googleClientId" class="google-block">
+          <p class="divider">或</p>
+          <div ref="googleButtonRef" class="google-button" />
+        </div>
       </div>
     </div>
   </Teleport>
@@ -630,6 +639,7 @@ input:focus-visible {
 .google-block {
   display: grid;
   gap: 0.75rem;
+  margin-top: 1rem;
 }
 
 .divider {

@@ -14,6 +14,9 @@ export default defineConfig({
     },
   },
   server: {
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    },
     proxy: {
       // Java 登入與個人圖片。必須寫在 /api 前面，避免被轉去 FastAPI。
       '/api/public': {
