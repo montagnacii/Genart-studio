@@ -1,7 +1,7 @@
 <template>
   <footer class="footer">
     <div class="footer-inner">
-      <p>Genart Studio</p>
+      <p>Genart-Studio</p>
       <p>個人頁面與作品展示網站（建置中）</p>
     </div>
   </footer>

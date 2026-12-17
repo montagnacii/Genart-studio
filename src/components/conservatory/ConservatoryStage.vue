@@ -10,7 +10,6 @@ import ArtworkDetailModal from './ArtworkDetailModal.vue'
 import BookReaderModal from './BookReaderModal.vue'
 import HardcoverOverlay from './HardcoverOverlay.vue'
 import GlassNavbar from './GlassNavbar.vue'
-import LayoutTuner from './LayoutTuner.vue'
 import HotspotCaption from './HotspotCaption.vue'
 import LookControls from './LookControls.vue'
 import PanoramaSphere from './PanoramaSphere.vue'
@@ -73,7 +72,6 @@ onUnmounted(() => {
     <AllWorksModal />
     <PromptIndexModal />
     <PlaqueModal />
-    <LayoutTuner />
     <p v-if="archive.toast.value" class="toast">{{ archive.toast.value }}</p>
   </div>
 </template>

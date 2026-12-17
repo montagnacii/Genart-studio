@@ -37,11 +37,6 @@ function readStored(): LayoutPercents {
 }
 
 const layout = reactive<LayoutPercents>(readStored())
-const tunerOpen = reactive({ value: false })
-
-function persist() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(layout))
-}
 
 export function useConservatoryLayout() {
   const cssVars = computed(() => ({
@@ -55,27 +50,7 @@ export function useConservatoryLayout() {
     '--desk-height': `${layout.deskHeight}%`,
   }))
 
-  function setField(key: keyof LayoutPercents, value: number) {
-    layout[key] = value
-    persist()
-  }
-
-  function reset() {
-    Object.assign(layout, DEFAULT_LAYOUT)
-    persist()
-  }
-
-  function toggleTuner() {
-    tunerOpen.value = !tunerOpen.value
-  }
-
   return {
-    layout,
     cssVars,
-    tunerOpen,
-    setField,
-    reset,
-    toggleTuner,
-    isDev: import.meta.env.DEV,
   }
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { importCsv } from '@/api/imageApi'
+import PromptRenamePanel from '@/components/library/PromptRenamePanel.vue'
 import { useAuth } from '@/composables/useAuth'
 
-const { isLoggedIn, token, openLogin } = useAuth()
+const { isLoggedIn, isAdmin, token, openLogin } = useAuth()
 const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
 const statusMessage = ref('')
@@ -79,6 +80,7 @@ async function onImport() {
       <RouterLink to="/works">前往作品閱覽</RouterLink>
     </p>
     <p v-if="errorMessage" class="field-error" role="alert">{{ errorMessage }}</p>
+    <PromptRenamePanel v-if="isAdmin" />
   </section>
 </template>
 

@@ -19,8 +19,6 @@ const selectedBookId = ref<string | null>(null)
 const selectedArtworkId = ref<string | null>(null)
 const bookPage = ref(0)
 const tagFilter = ref('')
-const searchQuery = ref('')
-const searchOpen = ref(false)
 const ambientMotion = ref(true)
 const ambientSound = ref(false)
 const toast = ref('')
@@ -56,13 +54,11 @@ export function useArchive() {
   })
 
   const filteredArtworks = computed(() => {
-    const query = searchQuery.value.trim().toLowerCase()
     const tag = tagFilter.value.trim().toLowerCase()
     return items.filter((item) => {
       const hay = `${item.title} ${item.tags.join(' ')} ${item.meta.positivePrompt} ${item.meta.loras.map((lora) => lora.name).join(' ')}`.toLowerCase()
-      const hitQuery = !query || hay.includes(query)
       const hitTag = !tag || hay.includes(tag)
-      return hitQuery && hitTag
+      return hitTag
     })
   })
 
@@ -129,7 +125,6 @@ export function useArchive() {
 
   function applyTag(tag: string) {
     tagFilter.value = tag
-    searchOpen.value = false
     overlay.value = 'all-works'
   }
 
@@ -164,8 +159,6 @@ export function useArchive() {
     bookPages,
     bookPage,
     tagFilter,
-    searchQuery,
-    searchOpen,
     ambientMotion,
     ambientSound,
     toast,

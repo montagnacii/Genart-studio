@@ -151,12 +151,14 @@ export type ArtistCategory = {
 export type ArtistLibrary = {
   favoriteCount: number
   categories: ArtistCategory[]
+  testedCount: number
 }
 
 export type ArtistMark = {
   artistSlug: string
   favorite: boolean
   categoryIds: number[]
+  tested: boolean
 }
 
 export const ARTIST_CATEGORY_COLORS = ['#7C6CF6', '#3C8DFF', '#2F9E6B', '#E2A322', '#E25B7A', '#8D6E63']
@@ -169,11 +171,20 @@ export function listArtists(query: {
   token?: string
   categoryId?: number
   saved?: boolean
+  tested?: boolean
+  sort?: 'posts-max' | 'posts-min' | 'name-az' | 'name-za' | 'random'
+  seed?: number
 }) {
   const params = new URLSearchParams({
     page: String(query.page),
     size: String(query.size ?? 36),
   })
+  if (query.sort) {
+    params.set('sort', query.sort)
+  }
+  if (query.sort === 'random' && query.seed != null) {
+    params.set('seed', String(query.seed))
+  }
   if (query.q?.trim()) {
     params.set('q', query.q.trim())
   }
@@ -185,6 +196,9 @@ export function listArtists(query: {
   }
   if (query.saved) {
     params.set('saved', 'true')
+  }
+  if (query.tested) {
+    params.set('tested', 'true')
   }
   return request<PagePayload<PromptArtist>>(`/api/public/prompt-library/artists?${params}`, {
     headers: query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
@@ -207,6 +221,14 @@ export function lookupArtistMarks(token: string, artistSlugs: string[]) {
 
 export function toggleArtistFavorite(token: string, artistSlug: string) {
   return request<ArtistMark>('/api/prompt-library/artist-favorites/toggle', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs: [artistSlug] }),
+  })
+}
+
+export function toggleArtistTested(token: string, artistSlug: string) {
+  return request<ArtistMark>('/api/prompt-library/artist-tested/toggle', {
     method: 'POST',
     headers: authHeaders(token),
     body: JSON.stringify({ artistSlugs: [artistSlug] }),
@@ -258,6 +280,8 @@ export function listCharacters(query: {
   series?: string[]
   hairColors?: string[]
   eyeColors?: string[]
+  categoryId?: number
+  token?: string
   page: number
   size?: number
 }) {
@@ -268,6 +292,9 @@ export function listCharacters(query: {
   if (query.q?.trim()) {
     params.set('q', query.q.trim())
   }
+  if (query.categoryId != null) {
+    params.set('categoryId', String(query.categoryId))
+  }
   for (const value of query.series ?? []) {
     params.append('series', value)
   }
@@ -277,11 +304,72 @@ export function listCharacters(query: {
   for (const value of query.eyeColors ?? []) {
     params.append('eyeColors', value)
   }
-  return request<PagePayload<PromptCharacter>>(`/api/public/prompt-library/characters?${params}`)
+  return request<PagePayload<PromptCharacter>>(`/api/public/prompt-library/characters?${params}`, {
+    headers: query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
+  })
 }
 
 export function listCharacterFacets() {
   return request<FacetGroup[]>('/api/public/prompt-library/character-facets')
+}
+
+export type CharacterMark = {
+  characterTag: string
+  categoryIds: number[]
+}
+
+export function listCharacterCategories(token: string) {
+  return request<ArtistCategory[]>('/api/prompt-library/character-categories', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+}
+
+export function lookupCharacterMarks(token: string, characterTags: string[]) {
+  return request<CharacterMark[]>('/api/prompt-library/character-categories/marks', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs: characterTags }),
+  })
+}
+
+export function toggleCharacterCategory(token: string, categoryId: number, characterTag: string) {
+  return request<CharacterMark>(`/api/prompt-library/character-categories/${categoryId}/toggle`, {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify({ artistSlugs: [characterTag] }),
+  })
+}
+
+export function createCharacterCategory(token: string, body: { name: string; color?: string }) {
+  return request<ArtistCategory>('/api/prompt-library/character-categories', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateCharacterCategory(token: string, id: number, body: { name?: string; color?: string }) {
+  return request<ArtistCategory>(`/api/prompt-library/character-categories/${id}`, {
+    method: 'PATCH',
+    headers: authHeaders(token),
+    body: JSON.stringify(body),
+  })
+}
+
+export async function deleteCharacterCategory(token: string, id: number) {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl(`/api/prompt-library/character-categories/${id}`), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    throw new Error('連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+  const payload = await readEnvelope<null>(response)
+  if (!response.ok || !payload?.success) {
+    throw new Error(payload?.message || `請求失敗（${response.status}）`)
+  }
 }
 
 export function listSeries(query: { q?: string; limit?: number } = {}) {
@@ -296,6 +384,73 @@ export function listSeries(query: { q?: string; limit?: number } = {}) {
 
 export function listModifiers() {
   return request<ModifierGroup[]>('/api/public/prompt-library/modifiers')
+}
+
+export type LensTag = {
+  id: number
+  group: string
+  tagEn: string
+  labelZh: string
+  previewUrl: string | null
+  popularity?: number
+  aliases?: string | null
+}
+
+export type LensCatalogue = {
+  groups: { group: string; tags: LensTag[] }[]
+  hiddenCount: number
+  totalCount?: number
+}
+
+export function listLens(includeRestricted = false) {
+  return request<LensCatalogue>(
+    `/api/public/prompt-library/lens?includeRestricted=${includeRestricted ? 'true' : 'false'}`,
+  )
+}
+
+export function listStyles(includeRestricted = false) {
+  return request<LensCatalogue>(
+    `/api/public/prompt-library/styles?includeRestricted=${includeRestricted ? 'true' : 'false'}`,
+  )
+}
+
+export function listCatalog(type: string, includeRestricted = false) {
+  return request<LensCatalogue>(
+    `/api/public/prompt-library/catalog?type=${encodeURIComponent(type)}&includeRestricted=${includeRestricted ? 'true' : 'false'}`,
+  )
+}
+
+export type DrawSlot = {
+  coreSlot: string
+  tagEn: string
+  labelZh: string
+  popularity: number
+  source: 'locked' | 'theme' | 'random'
+}
+
+export type DrawRequest = {
+  characterTags?: string
+  themePrompt?: string
+  lockedSlots?: Record<string, string>
+  minPopularity?: number
+  includeRestricted?: boolean
+  rerollSlots?: string[]
+}
+
+export type DrawResult = {
+  characterTags: string
+  themePrompt: string | null
+  slots: DrawSlot[]
+  themeProp: DrawSlot | null
+  warning: string | null
+}
+
+export function drawPrompt(body: DrawRequest) {
+  return request<DrawResult>('/api/public/prompt-library/draw', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
 export function saveArtistTier(token: string, body: ArtistTierInput) {

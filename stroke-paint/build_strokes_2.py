@@ -2111,7 +2111,7 @@ addEventListener("keydown", (e) => {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="分析參考圖並產生逐筆播放器")
-    parser.add_argument("--input", type=Path, default=ROOT / "input" / "reference.jpg")
+    parser.add_argument("--input", type=Path, default=ROOT / "input" / "reference.png")
     parser.add_argument("--out", type=Path, default=ROOT / "output")
     parser.add_argument("--duration", type=float, default=204.0)
     parser.add_argument("--seed", type=int, default=42)

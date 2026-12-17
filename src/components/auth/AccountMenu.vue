@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 
 const props = withDefaults(defineProps<{
@@ -14,7 +14,16 @@ const emit = defineEmits<{
   pick: [id: string]
 }>()
 
-const { user, openAccount, logout } = useAuth()
+const { user, isAdmin, openAccount, logout } = useAuth()
+const visibleExtra = computed(() => props.extra.filter((item) => {
+  if (item.id === 'about') {
+    return false
+  }
+  if (item.id === 'contact' || item.id === 'upload') {
+    return isAdmin.value
+  }
+  return true
+}))
 const isOpen = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
 
@@ -32,6 +41,9 @@ function onPick(id: string) {
 }
 
 function onAccountInfo() {
+  if (!isAdmin.value) {
+    return
+  }
   closeMenu()
   openAccount()
 }
@@ -85,8 +97,9 @@ onUnmounted(() => {
       role="menu"
     >
       <p class="dropdown-note">{{ user.label }}</p>
+      <button type="button" role="menuitem">帳號管理</button>
       <button
-        v-for="item in props.extra"
+        v-for="item in visibleExtra"
         :key="item.id"
         type="button"
         role="menuitem"
@@ -94,7 +107,7 @@ onUnmounted(() => {
       >
         {{ item.label }}
       </button>
-      <button type="button" role="menuitem" @click="onAccountInfo">帳號資訊</button>
+      <button v-if="isAdmin" type="button" role="menuitem" @click="onAccountInfo">帳號資訊</button>
       <button type="button" role="menuitem" @click="onLogout">登出</button>
     </div>
   </div>
