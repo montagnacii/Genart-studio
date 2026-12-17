@@ -109,14 +109,12 @@ function javaApiUrl(path: string) {
 }
 
 function publicLibraryBase() {
-  if (import.meta.env.VITE_PROMPT_LIBRARY_USE_JAVA === 'true') {
-    return (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
+  const worker = (import.meta.env.VITE_PUBLIC_PROMPT_LIBRARY_API_URL ?? '').replace(/\/$/, '')
+  const useJava = import.meta.env.VITE_PROMPT_LIBRARY_USE_JAVA === 'true'
+  if (worker && !useJava) {
+    return worker
   }
-  const base = (import.meta.env.VITE_PUBLIC_PROMPT_LIBRARY_API_URL ?? '').replace(/\/$/, '')
-  if (!base) {
-    throw new Error('尚未設定 VITE_PUBLIC_PROMPT_LIBRARY_API_URL')
-  }
-  return base
+  return (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
 }
 
 function publicLibraryUrl(path: string) {
