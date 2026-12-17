@@ -28,7 +28,7 @@ async function postAuth(
   path: string,
   username: string,
   password: string,
-  extra?: Record<string, string | number>,
+  extra?: Record<string, string | number | boolean>,
 ): Promise<AuthPayload> {
   let response: Response
   try {
@@ -55,8 +55,8 @@ async function postAuth(
   return payload.data
 }
 
-export function loginRequest(username: string, password: string): Promise<AuthPayload> {
-  return postAuth('/api/auth/login', username, password)
+export function loginRequest(username: string, password: string, remember = false): Promise<AuthPayload> {
+  return postAuth('/api/auth/login', username, password, { remember })
 }
 
 export async function registerChallengeRequest(): Promise<{ token: string; prompt: string }> {

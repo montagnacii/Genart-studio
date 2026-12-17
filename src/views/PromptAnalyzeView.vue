@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import markCrest from '@/assets/mark-crest.png'
 import {
@@ -11,6 +11,7 @@ import {
   type AnalyzeHistoryRecord,
   type AnalyzeResult,
 } from '@/lib/analyzeHistoryDb'
+import { convertPrompt } from '@/lib/novelaiPromptConvert'
 
 type PromptMode = 'upstream_first' | 'cached_first'
 type JobStatus = 'queued' | 'running' | 'done' | 'error'
@@ -34,6 +35,7 @@ function javaApiUrl(path: string) {
 }
 
 const promptMode = ref<PromptMode>('upstream_first')
+const showPromptMode = false
 const listTab = ref<'session' | 'history'>('session')
 const jobs = ref<AnalyzeJob[]>([])
 const history = ref<AnalyzeHistoryRecord[]>([])
@@ -41,12 +43,14 @@ const historyQuery = ref('')
 const selectedId = ref<string | null>(null)
 const historySelectedId = ref<string | null>(null)
 const dragging = ref(false)
-const showRawJson = ref(false)
 const copyHint = ref('')
+const convertedPrompt = ref('')
+const showConverted = ref(false)
 let copyTimer = 0
 let pumping = false
 
 const selected = computed(() => jobs.value.find((job) => job.id === selectedId.value) ?? null)
+const visibleJobs = computed(() => [...jobs.value].reverse())
 const filteredHistory = computed(() => {
   const query = historyQuery.value.trim().toLowerCase()
   if (!query) {
@@ -67,8 +71,6 @@ const display = computed(() => {
       return null
     }
     return {
-      name: record.fileName,
-      imageUrl: record.thumbnailDataUrl,
       status: 'done' as const,
       error: '',
       result: record.result,
@@ -79,16 +81,11 @@ const display = computed(() => {
     return null
   }
   return {
-    name: job.name,
-    imageUrl: job.previewUrl,
     status: job.status,
     error: job.error,
     result: job.result,
   }
 })
-const formattedJson = computed(() =>
-  display.value?.result ? JSON.stringify(display.value.result, null, 2) : '',
-)
 const parameterRows = computed(() => {
   const parameters = display.value?.result?.parameters
   if (!parameters) {
@@ -99,6 +96,20 @@ const parameterRows = computed(() => {
     value: typeof value === 'string' ? value : JSON.stringify(value),
   }))
 })
+const isNovelAiResult = computed(() => /novelai/i.test(display.value?.result?.source ?? ''))
+
+watch(
+  () => display.value?.result?.positive,
+  () => {
+    convertedPrompt.value = ''
+    showConverted.value = false
+  },
+)
+
+function convertCurrentPrompt() {
+  convertedPrompt.value = convertPrompt(display.value?.result?.positive ?? '')
+  showConverted.value = true
+}
 
 function isImage(file: File): boolean {
   const name = file.name.toLowerCase()
@@ -216,16 +227,6 @@ async function removeAllHistory() {
   historySelectedId.value = null
 }
 
-function exportHistory() {
-  const blob = new Blob([JSON.stringify(history.value, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'genart-analyze-history.json'
-  link.click()
-  URL.revokeObjectURL(url)
-}
-
 function reanalyzeSelected() {
   const job = selected.value
   if (!job || job.status === 'running' || job.status === 'queued') {
@@ -238,7 +239,7 @@ function reanalyzeSelected() {
 }
 
 function selectByOffset(offset: number) {
-  const entries = listTab.value === 'history' ? filteredHistory.value : jobs.value
+  const entries = listTab.value === 'history' ? filteredHistory.value : visibleJobs.value
   if (entries.length === 0) {
     return
   }
@@ -319,7 +320,7 @@ onUnmounted(() => {
       <RouterLink class="mark" to="/" aria-label="回館廳">
         <img :src="markCrest" alt="">
       </RouterLink>
-      <RouterLink class="link-pill" to="/prompts">提示詞庫</RouterLink>
+      <RouterLink class="link-pill" to="/prompts">Library</RouterLink>
     </header>
     <div class="toolbar">
       <label
@@ -339,14 +340,14 @@ onUnmounted(() => {
         <span>PNG、JPG、WEBP。拖到這裡，或點擊選檔。</span>
       </label>
       <div class="tools">
-        <label class="mode">
+        <label v-if="showPromptMode" class="mode">
           <span>解析模式</span>
           <select v-model="promptMode">
             <option value="upstream_first">upstream_first</option>
             <option value="cached_first">cached_first</option>
           </select>
         </label>
-        <button type="button" :disabled="listTab !== 'session' || !selected" @click="reanalyzeSelected">重新解析目前這張</button>
+        <button class="reanalyze" type="button" :disabled="listTab !== 'session' || !selected" @click="reanalyzeSelected">重新解析</button>
       </div>
     </div>
 
@@ -364,7 +365,7 @@ onUnmounted(() => {
           <div class="scroller">
             <p v-if="jobs.length === 0" class="status">還沒有圖片。</p>
             <ul>
-              <li v-for="job in jobs" :key="job.id">
+              <li v-for="job in visibleJobs" :key="job.id">
                 <button type="button" :class="{ active: job.id === selectedId }" @click="selectedId = job.id">
                   <img :src="job.previewUrl" :alt="job.name">
                   <span>
@@ -384,7 +385,6 @@ onUnmounted(() => {
           <div class="list-head">
             <h2>瀏覽器紀錄</h2>
             <div class="actions">
-              <button type="button" :disabled="history.length === 0" @click="exportHistory">匯出 JSON</button>
               <button type="button" :disabled="history.length === 0" @click="removeAllHistory">清空歷史</button>
             </div>
           </div>
@@ -407,10 +407,6 @@ onUnmounted(() => {
       </aside>
 
       <article v-if="display">
-        <figure class="preview-frame">
-          <img class="preview" :src="display.imageUrl" :alt="display.name">
-          <figcaption>{{ display.name }}</figcaption>
-        </figure>
         <div v-if="display.status === 'running' || display.status === 'queued'" class="skeleton" aria-busy="true">
           <span></span>
           <span></span>
@@ -424,9 +420,19 @@ onUnmounted(() => {
           <section>
             <div class="head">
               <h2>正向提示詞</h2>
-              <button type="button" @click="copyText(display.result.positive, '已複製正向提示詞')">複製正向</button>
+              <div class="actions">
+                <button v-if="isNovelAiResult" type="button" @click="convertCurrentPrompt">轉換提示詞句</button>
+                <button type="button" @click="copyText(display.result.positive, '已複製正向提示詞')">複製正向</button>
+              </div>
             </div>
             <pre>{{ display.result.positive || '—' }}</pre>
+            <div v-if="showConverted" class="convert-result">
+              <div class="head">
+                <h2>轉換結果</h2>
+                <button type="button" :disabled="!convertedPrompt" @click="copyText(convertedPrompt, '已複製轉換結果')">一鍵複製</button>
+              </div>
+              <textarea v-model="convertedPrompt" rows="6" placeholder="按「轉換提示詞句」後，結果會出現在這裡，也可以直接修改。"></textarea>
+            </div>
           </section>
           <section>
             <div class="head">
@@ -438,13 +444,8 @@ onUnmounted(() => {
           <section>
             <div class="head">
               <h2>參數</h2>
-              <div class="actions">
-                <button type="button" @click="showRawJson = !showRawJson">{{ showRawJson ? '參數表格' : '原始 JSON' }}</button>
-                <button type="button" @click="copyText(formattedJson, '已複製 JSON')">複製完整 JSON</button>
-              </div>
             </div>
-            <pre v-if="showRawJson">{{ formattedJson }}</pre>
-            <ul v-else class="params">
+            <ul class="params">
               <li v-for="row in parameterRows" :key="row.key">
                 <span>{{ row.key }}</span>
                 <button type="button" @click="copyText(row.value, `已複製 ${row.key}`)">{{ row.value }}</button>
@@ -507,8 +508,9 @@ onUnmounted(() => {
   border-radius: 999px;
   background: var(--paper-aged);
   padding: 8px 14px;
-  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
-  font-size: 15px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .link-pill:hover {
@@ -590,6 +592,21 @@ onUnmounted(() => {
 
 .tools {
   align-content: center;
+}
+
+.reanalyze {
+  width: 5.75rem;
+  height: 5.75rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--sunlight-gold);
+  font-size: 15px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+}
+
+.reanalyze:hover:not(:disabled) {
+  background: #efc77d;
 }
 
 .mode {
@@ -752,8 +769,7 @@ ul img {
 }
 
 ul strong,
-ul em,
-figcaption {
+ul em {
   display: block;
 }
 
@@ -765,7 +781,6 @@ ul strong {
 }
 
 ul em,
-figcaption,
 .status,
 .hint {
   color: var(--ink-muted);
@@ -781,22 +796,6 @@ article {
   gap: 16px;
   padding: 16px;
   overflow: auto;
-}
-
-.preview-frame {
-  display: grid;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 0;
-}
-
-.preview {
-  max-width: min(100%, 20rem);
-  max-height: 8rem;
-  border-radius: 8px;
-  background: var(--paper-aged);
-  object-fit: contain;
 }
 
 .empty {
@@ -836,7 +835,8 @@ section {
   gap: 8px;
 }
 
-pre {
+pre,
+.convert-result textarea {
   max-height: 12rem;
   margin: 0;
   overflow: auto;
@@ -850,6 +850,17 @@ pre {
   line-height: 24px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.convert-result {
+  display: grid;
+  gap: 8px;
+}
+
+.convert-result textarea {
+  width: 100%;
+  min-height: 8rem;
+  resize: vertical;
 }
 
 .params {

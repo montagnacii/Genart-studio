@@ -307,6 +307,9 @@ watch(isLoginOpen, async (open) => {
     if (preference.remember && preference.username) {
       username.value = preference.username
     }
+    if (preference.remember && preference.password) {
+      password.value = preference.password
+    }
     await nextTick()
     usernameInput.value?.focus()
     try {

@@ -5,41 +5,48 @@ import { useAuth } from '../../composables/useAuth'
 import brandLogo from '@/assets/brand-logo.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
+const navGroups = [
+  { label: '待審查', items: [{ label: 'About', to: '/about' }, { label: 'Gallery', to: '/gallery' }] },
+  { label: '作品區', items: [{ label: '提示詞庫', to: '/prompts' }, { label: '作品閱覽', to: '/works' }] },
+  { label: '圖片處理', items: [{ label: '我的圖庫', to: '/library' }, { label: '圖片解析', to: '/analyze' }] },
+  { label: '展示', items: [{ label: '逐筆繪製', to: '/lab/stroke-paint' }, { label: '立體精裝', to: '/lab/hardcover-book' }] },
+  { label: '工具', items: [{ label: '記事本', to: '/notes' }] },
+]
+
 const route = useRoute()
 const { isLoggedIn, isAdmin, openLogin } = useAuth()
 const isMenuOpen = ref(false)
+const openDropdown = ref('')
 const isHome = computed(() => route.name === 'home')
 
 function closeMenu() {
   isMenuOpen.value = false
+  openDropdown.value = ''
+}
+
+function toggleDropdown(name: string) {
+  openDropdown.value = openDropdown.value === name ? '' : name
 }
 </script>
 
 <template>
   <header class="navbar" :class="{ overlay: isHome }">
     <div class="navbar-inner">
-      <RouterLink class="brand" to="/" aria-label="Genart Studio" @click="closeMenu">
+      <RouterLink class="brand" to="/" aria-label="Genart-Studio" @click="closeMenu">
         <img :src="brandLogo" alt="">
       </RouterLink>
 
       <nav id="site-menu" class="nav-links" :class="{ open: isMenuOpen }">
-        <RouterLink to="/about" @click="closeMenu">About</RouterLink>
-        <RouterLink to="/gallery" @click="closeMenu">Gallery</RouterLink>
-        <RouterLink to="/analyze" @click="closeMenu">圖片解析</RouterLink>
-        <RouterLink to="/prompts" @click="closeMenu">提示詞庫</RouterLink>
-        <RouterLink to="/works" @click="closeMenu">作品閱覽</RouterLink>
-        <RouterLink to="/library" @click="closeMenu">我的圖庫</RouterLink>
-        <RouterLink v-if="isAdmin" to="/admin" @click="closeMenu">後台</RouterLink>
-        <RouterLink to="/lab/stroke-paint" @click="closeMenu">逐筆繪製</RouterLink>
-        <RouterLink to="/lab/hardcover-book" @click="closeMenu">立體精裝</RouterLink>
-        <RouterLink
-          to="/#contact"
-          active-class=""
-          exact-active-class=""
-          @click="closeMenu"
-        >
-          Contact
-        </RouterLink>
+        <div v-for="group in navGroups" :key="group.label" class="nav-group" :class="{ expanded: openDropdown === group.label }">
+          <button class="nav-group-trigger" type="button" :aria-expanded="openDropdown === group.label" @click="toggleDropdown(group.label)">
+            {{ group.label }} <span aria-hidden="true">⌄</span>
+          </button>
+          <div class="nav-dropdown">
+            <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" @click="closeMenu">{{ item.label }}</RouterLink>
+            <RouterLink v-if="group.label === '圖片處理' && isAdmin" to="/admin#image-conversion" @click="closeMenu">圖片轉換</RouterLink>
+            <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin" @click="closeMenu">後台管理</RouterLink>
+          </div>
+        </div>
       </nav>
 
       <div class="navbar-actions">
@@ -128,15 +135,51 @@ function closeMenu() {
 
 .nav-links {
   display: flex;
-  gap: 1.25rem;
+  gap: 0.4rem;
+  align-items: center;
 }
 
-.nav-links a {
+.nav-group { position: relative; }
+
+.nav-group-trigger {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.nav-group-trigger:hover,
+.nav-group.expanded .nav-group-trigger { color: var(--color-accent); }
+
+.nav-dropdown {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  display: none;
+  min-width: 9rem;
+  padding: 0.45rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.7rem;
+  background: rgba(18, 18, 18, 0.97);
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.3);
+}
+
+.nav-group:hover .nav-dropdown,
+.nav-group:focus-within .nav-dropdown,
+.nav-group.expanded .nav-dropdown { display: flex; flex-direction: column; }
+
+.nav-dropdown a {
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.4rem;
   color: var(--color-text);
 }
 
-.nav-links a.router-link-active,
-.nav-links a:hover,
+.nav-dropdown a.router-link-active,
+.nav-dropdown a:hover,
 .brand.router-link-exact-active,
 .brand:hover {
   color: var(--color-accent);
@@ -171,5 +214,21 @@ function closeMenu() {
     background: rgba(18, 18, 18, 0.95);
     backdrop-filter: blur(12px);
   }
+
+  .nav-group { width: 100%; }
+  .nav-group-trigger { width: 100%; justify-content: space-between; text-align: left; }
+  .nav-dropdown {
+    position: static;
+    display: none;
+    margin: 0.1rem 0 0.45rem 0.7rem;
+    border: 0;
+    border-left: 1px solid var(--color-border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .nav-group:hover .nav-dropdown,
+  .nav-group:focus-within .nav-dropdown { display: none; }
+  .nav-group.expanded .nav-dropdown { display: flex; }
 }
 </style>

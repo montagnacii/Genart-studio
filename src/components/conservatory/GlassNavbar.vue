@@ -18,7 +18,7 @@ const { resetView } = useEquirectLook()
 const pills = [
   { id: 'works', label: '提示詞庫' },
   { id: 'prompts', label: '圖片解析' },
-  { id: 'lab', label: 'Brush Lab' },
+  { id: 'lab', label: '逐筆繪畫' },
 ] as const
 
 type PillId = (typeof pills)[number]['id'] | 'hall'
@@ -26,23 +26,14 @@ type PillId = (typeof pills)[number]['id'] | 'hall'
 const secondary = [
   { id: 'about', label: '關於' },
   { id: 'contact', label: '聯絡' },
-  { id: 'upload', label: '上傳圖庫' },
 ] as const
 
 const moreOpen = ref(false)
 const moreRef = ref<HTMLElement | null>(null)
 
-function onUpload() {
-  if (!isLoggedIn.value) {
-    openLogin()
-    return
-  }
-  void router.push('/library')
-}
-
 function onSecondary(id: string) {
   moreOpen.value = false
-  if (isLoggedIn.value && !isAdmin.value && (id === 'contact' || id === 'upload')) {
+  if (isLoggedIn.value && !isAdmin.value && id === 'contact') {
     return
   }
   if (id === 'about') {
@@ -51,9 +42,7 @@ function onSecondary(id: string) {
   }
   if (id === 'contact') {
     archive.openOverlay('contact')
-    return
   }
-  onUpload()
 }
 
 function isCurrent(id: PillId) {
@@ -99,7 +88,7 @@ function onPill(id: PillId) {
   <header class="glass-nav">
     <div class="inner">
       <button class="emblem" type="button" aria-label="回到館廳" @click="onPill('hall')">
-        <img class="emblem-mark" :src="wordmark" alt="GenArt Studio">
+        <img class="emblem-mark" :src="wordmark" alt="Genart-Studio">
       </button>
 
       <nav class="pills" aria-label="溫室導覽">
@@ -122,18 +111,6 @@ function onPill(id: PillId) {
           @click="archive.ambientMotion.value = !archive.ambientMotion.value"
         >
           動效
-        </button>
-        <button
-          class="search"
-          type="button"
-          aria-label="搜尋"
-          :aria-expanded="archive.searchOpen.value"
-          @click="archive.searchOpen.value = !archive.searchOpen.value"
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" />
-            <path d="M10.2 10.2 13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-          </svg>
         </button>
         <div v-if="!isLoggedIn" ref="moreRef" class="more">
           <button
@@ -162,7 +139,7 @@ function onPill(id: PillId) {
             </button>
           </div>
         </div>
-        <RouterLink v-if="isAdmin" class="login" to="/admin">後台</RouterLink>
+        <RouterLink v-if="isAdmin" class="login" to="/admin">數據分析</RouterLink>
         <AccountMenu
           v-if="isLoggedIn"
           surface="glass"
@@ -171,14 +148,6 @@ function onPill(id: PillId) {
         />
         <button v-else class="login" type="button" @click="openLogin">登入</button>
       </div>
-    </div>
-    <div v-if="archive.searchOpen.value" class="search-bar">
-      <input
-        v-model="archive.searchQuery.value"
-        type="search"
-        placeholder="搜尋標題、prompt、LoRA…"
-        @keydown.enter="archive.openOverlay('all-works')"
-      >
     </div>
   </header>
 </template>
@@ -324,45 +293,6 @@ function onPill(id: PillId) {
 
 .more-menu button:hover {
   background: rgba(229, 185, 107, 0.28);
-}
-
-.search-bar {
-  margin-top: 8px;
-  padding: 8px 12px;
-  border: 1px solid rgba(229, 185, 107, 0.35);
-  border-radius: 16px;
-  background: var(--glass-tint);
-  backdrop-filter: blur(12px);
-  animation: rise 500ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.search-bar input {
-  width: 100%;
-  padding: 8px 12px;
-  border: 1px solid rgba(45, 90, 67, 0.2);
-  border-radius: 8px;
-  background: var(--paper-cream);
-  color: var(--ink-dark);
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .search-bar {
-    animation: none;
-  }
 }
 
 @media (max-width: 900px) {

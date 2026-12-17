@@ -24,6 +24,11 @@ const router = createRouter({
       component: HomeView,
     },
     {
+      path: '/desk',
+      name: 'desk',
+      component: () => import('../views/DeskView.vue'),
+    },
+    {
       path: '/about',
       name: 'about',
       component: () => import('../views/AboutView.vue'),
@@ -72,6 +77,11 @@ const router = createRouter({
       path: '/bookshelf-test',
       name: 'bookshelf-test',
       component: () => import('../views/BookshelfTestView.vue'),
+    },
+    {
+      path: '/notes',
+      name: 'notes',
+      component: () => import('../views/NotebookView.vue'),
     },
     {
       path: '/admin',

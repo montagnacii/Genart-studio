@@ -47,6 +47,14 @@ export default defineConfig({
         target: 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
+      '/api/admin': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
+      '/api/journal': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
       '/files': {
         target: 'http://127.0.0.1:8080',
         changeOrigin: true,

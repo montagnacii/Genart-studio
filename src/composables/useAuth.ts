@@ -6,6 +6,7 @@ const TOKEN_KEY = 'genart.auth.token'
 const USER_KEY = 'genart.auth.user'
 const REMEMBER_KEY = 'genart.auth.remember'
 const USERNAME_KEY = 'genart.auth.username'
+const PASSWORD_KEY = 'genart.auth.password'
 
 function readPair(store: Storage): { user: AuthUser; token: string } | null {
   const raw = store.getItem(USER_KEY)
@@ -62,10 +63,12 @@ function clearSession() {
   sessionStorage.removeItem(TOKEN_KEY)
 }
 
-export function loginPreference(): { remember: boolean; username: string } {
+export function loginPreference(): { remember: boolean; username: string; password: string } {
+  const remember = localStorage.getItem(REMEMBER_KEY) !== '0'
   return {
-    remember: localStorage.getItem(REMEMBER_KEY) !== '0',
+    remember,
     username: localStorage.getItem(USERNAME_KEY) ?? '',
+    password: remember ? (localStorage.getItem(PASSWORD_KEY) ?? '') : '',
   }
 }
 
@@ -127,12 +130,14 @@ export function useAuth() {
   }
 
   async function login(username: string, password: string, remember = true): Promise<void> {
-    const result = await loginRequest(username, password)
+    const result = await loginRequest(username, password, remember)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
     if (remember) {
       localStorage.setItem(USERNAME_KEY, username)
+      localStorage.setItem(PASSWORD_KEY, password)
     } else {
       localStorage.removeItem(USERNAME_KEY)
+      localStorage.removeItem(PASSWORD_KEY)
     }
     isLoginOpen.value = false
   }

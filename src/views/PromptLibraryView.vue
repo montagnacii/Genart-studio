@@ -1,40 +1,64 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import markCrest from '@/assets/mark-crest.png'
 import {
   ARTIST_CATEGORY_COLORS,
   createArtistCategory,
+  createCharacterCategory,
   deleteArtistCategory,
+  deleteCharacterCategory,
   listArtistLibrary,
   listArtists,
+  listCharacterCategories,
   listCharacterFacets,
   listCharacters,
+  listLens,
   listModifiers,
   listPresets,
+  listStyles,
   lookupArtistMarks,
+  lookupCharacterMarks,
   toggleArtistCategory,
   toggleArtistFavorite,
+  toggleArtistTested,
+  toggleCharacterCategory,
   updateArtistCategory,
+  updateCharacterCategory,
   type ArtistCategory,
+  type LensTag,
   type ModifierGroup,
   type ModifierTag,
   type PromptArtist,
   type PromptCharacter,
+  type DrawSlot,
   type FacetGroup,
   type PromptPreset,
 } from '@/api/promptLibraryApi'
 import LibraryThumb from '@/components/prompt/LibraryThumb.vue'
+import PromptDrawPanel from '@/components/prompt/PromptDrawPanel.vue'
+import TagCategoryView from '@/components/prompt/TagCategoryView.vue'
 import WorksPager from '@/components/safebooru/WorksPager.vue'
 import { useAuth } from '@/composables/useAuth'
+import { CATALOG_DRAWER, CATALOG_LABEL, CATALOG_TYPES, isCatalogType, type CatalogType } from '@/lib/catalogTypes'
 import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
-type SectionId = 'artists' | 'characters' | 'modifiers' | 'presets'
+type SectionId = 'artists' | 'characters' | 'modifiers' | 'draw' | 'presets' | CatalogType
 
 type PickedArtist = {
   tag: string
   name: string
   weight: number
+  thumbnailUrl: string | null
+  muted?: boolean
+}
+
+type PickedCharacter = {
+  tag: string
+  name: string
+  weight: number
+  thumbnailUrl: string | null
+  muted?: boolean
 }
 
 type PickedModifier = {
@@ -42,6 +66,18 @@ type PickedModifier = {
   tagEn: string
   labelZh: string
   weight: number
+  thumbnailUrl?: string | null
+  muted?: boolean
+}
+
+type PromptBundle = {
+  id: string
+  name: string
+  tags: string[]
+  thumb: string | null
+  kind: DrawerKind
+  weight?: number
+  muted?: boolean
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -51,6 +87,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   clothing: '服裝',
   camera: '鏡頭',
   expression: '表情',
+  style: '畫面風格',
+  persona: '人物',
+  appearance: '外表',
+  body: '身體',
+  accessory: '配件',
 }
 
 const FACET_KIND: Record<string, string> = {
@@ -59,25 +100,110 @@ const FACET_KIND: Record<string, string> = {
   eye_color: 'EYE',
 }
 
-const DRAWER_ORDER = ['clothing', 'expression', 'pose', 'composition', 'camera', 'background'] as const
+const DRAWER_ORDER = [
+  'clothing',
+  'expression',
+  'pose',
+  'appearance',
+  'body',
+  'persona',
+  'composition',
+  'camera',
+  'style',
+  'background',
+  'accessory',
+] as const
+type DrawerKind = 'artists' | 'characters' | (typeof DRAWER_ORDER)[number]
+type DrawerView = 'all' | DrawerKind
+const KIND_LABEL: Record<DrawerKind, string> = {
+  artists: 'Artists',
+  characters: 'Characters',
+  clothing: 'Clothing',
+  expression: 'Expression',
+  pose: 'Pose',
+  appearance: 'Appearance',
+  body: 'Body',
+  persona: 'Persona',
+  composition: 'Composition',
+  camera: 'Camera',
+  style: 'Style',
+  background: 'Background',
+  accessory: 'Accessory',
+}
+const DRAW_SLOT_CATEGORY: Record<string, DrawerKind> = {
+  character_count: 'composition',
+  camera_framing: 'camera',
+  camera_angle: 'camera',
+  camera_gaze: 'camera',
+  pose_main: 'pose',
+  expression: 'expression',
+  clothing_outfit: 'clothing',
+  scenery_place: 'background',
+  lighting_atmo: 'composition',
+  art_style: 'style',
+  theme_prop: 'composition',
+}
+const SYNTAX_MODES = [
+  { id: 'plain', label: '一般詞組' },
+  { id: 'illustrious', label: 'Illustrious' },
+  { id: 'novelai', label: 'NovelAI' },
+  { id: 'anima', label: 'Anima' },
+] as const
+type SyntaxMode = (typeof SYNTAX_MODES)[number]['id']
 const pageSizes = [25, 50, 100] as const
+const artistSorts = ['posts-max', 'posts-min', 'name-az', 'name-za', 'random'] as const
+type ArtistSort = (typeof artistSorts)[number]
 const CHARACTER_FAVORITE_KEY = 'genart.prompt.characterFavorites'
+const LENS_FAVORITE_KEY = 'genart.prompt.lensFavorites'
+const LENS_CATEGORY_KEY = 'genart.prompt.lensCategories'
+const LENS_LINK_KEY = 'genart.prompt.lensCategoryLinks'
+const STYLE_FAVORITE_KEY = 'genart.prompt.styleFavorites'
+const STYLE_CATEGORY_KEY = 'genart.prompt.styleCategories'
+const STYLE_LINK_KEY = 'genart.prompt.styleCategoryLinks'
+const RECENT_COPY_KEY = 'genart.prompt.recentCopies'
 
 const { isLoggedIn, token, user, openLogin, logout } = useAuth()
 
 const section = ref<SectionId>('artists')
+const catalogSection = computed(() => (isCatalogType(section.value) ? section.value : null))
+const catalogSelectedTagEns = computed(() => {
+  if (!catalogSection.value) {
+    return [] as string[]
+  }
+  const drawer = CATALOG_DRAWER[catalogSection.value]
+  return pickedModifiers.value.filter((item) => item.category === drawer).map((item) => item.tagEn)
+})
 const query = ref('')
 const artistChip = ref('')
 const seriesFilter = ref('')
 const filterOpen = ref(false)
+const railOpen = ref(true)
 const accountOpen = ref(false)
 const drawerOpen = ref(false)
+const drawerKind = ref<DrawerView>('all')
+const syntaxMode = ref<SyntaxMode>('plain')
+const syntaxIndex = computed(() => Math.max(0, SYNTAX_MODES.findIndex((mode) => mode.id === syntaxMode.value)))
+const kindStrip = ref<HTMLElement | null>(null)
+const pickStrip = ref<HTMLElement | null>(null)
+const stripEdges = ref({
+  kindLeft: false,
+  kindRight: false,
+  pickLeft: false,
+  pickRight: false,
+})
+const pickedBundles = ref<PromptBundle[]>([])
+const recentCopies = ref<PromptBundle[]>(readRecentCopies())
+const pickPreview = ref<{ src: string; top: number; right: number } | null>(null)
+const materialTab = ref<'recent' | 'saved'>('recent')
+const savedArtists = ref<PromptArtist[]>([])
 const settingsOpen = ref(false)
 const status = ref('')
 const error = ref('')
 const loading = ref(false)
 const weightStep = ref(Number(localStorage.getItem('genart.prompt.step') || '0.05'))
 const pageSize = ref<(typeof pageSizes)[number]>(25)
+const artistSort = ref<ArtistSort>('posts-max')
+const artistSeed = ref(1)
 const page = ref(1)
 const totalPages = ref(0)
 const totalElements = ref(0)
@@ -85,8 +211,14 @@ const pageTop = ref<HTMLElement | null>(null)
 
 const artists = ref<PromptArtist[]>([])
 const artistCategories = ref<ArtistCategory[]>([])
+const characterCategories = ref<ArtistCategory[]>([])
+const characterGroupId = ref('')
+const menuKind = ref<'artist' | 'character' | 'lens' | 'style'>('artist')
+const manageTarget = ref<'artist' | 'character' | 'lens' | 'style'>('artist')
 const favoriteCount = ref(0)
-const marks = ref<Record<string, { favorite: boolean; categoryIds: number[] }>>({})
+const testedCount = ref(0)
+const marks = ref<Record<string, { favorite: boolean; categoryIds: number[]; tested: boolean }>>({})
+const characterMarks = ref<Record<string, { categoryIds: number[] }>>({})
 const menuTag = ref<string | null>(null)
 const menuPos = ref({ top: 0, left: 0 })
 const manageOpen = ref(false)
@@ -95,6 +227,12 @@ const categoryColor = ref(ARTIST_CATEGORY_COLORS[0])
 const categoryBusy = ref(false)
 const characters = ref<PromptCharacter[]>([])
 const favoriteCharacters = ref<PromptCharacter[]>(readFavoriteCharacters())
+const favoriteLenses = ref<LensTag[]>(readFavoriteLenses())
+const lensCategories = ref<ArtistCategory[]>(readLensCategories())
+const lensLinks = ref<{ categoryId: number; tagEn: string }[]>(readLensLinks())
+const favoriteStyles = ref<LensTag[]>(readFavoriteStyles())
+const styleCategories = ref<ArtistCategory[]>(readStyleCategories())
+const styleLinks = ref<{ categoryId: number; tagEn: string }[]>(readStyleLinks())
 const facetGroups = ref<FacetGroup[]>([])
 const selectedFacets = ref<Record<string, string[]>>({
   copyright: [],
@@ -105,32 +243,58 @@ const openFacets = ref<Record<string, boolean>>({
   copyright: true,
   hair_color: false,
   eye_color: false,
+  groups: false,
 })
 const copyrightQuery = ref('')
 const modifierGroups = ref<ModifierGroup[]>([])
+const lensGroups = ref<{ group: string; tags: LensTag[] }[]>([])
+const lensHiddenCount = ref(0)
+const lensCatalogTotal = ref(0)
+const lensProtect = ref(localStorage.getItem('genart.prompt.lensProtect') !== 'off')
+const lensConsentOpen = ref(false)
+const styleGroups = ref<{ group: string; tags: LensTag[] }[]>([])
+const styleHiddenCount = ref(0)
+const styleCatalogTotal = ref(0)
+const styleProtect = ref(localStorage.getItem('genart.prompt.styleProtect') !== 'off')
+const styleConsentOpen = ref(false)
 const presets = ref<PromptPreset[]>([])
 
 const pickedArtists = ref<PickedArtist[]>([])
-const pickedCharacter = ref<PromptCharacter | null>(null)
+const pickedCharacters = ref<PickedCharacter[]>([])
+const phraseOrders = ref<Record<string, string[]>>({})
+const selectedKey = ref('')
+const dragKey = ref('')
+const dragPoint = ref({ x: 0, y: 0 })
+const dragCaret = ref<{ x: number; y: number; h: number } | null>(null)
+const dragInsert = ref(-1)
+const tuneAnchor = ref(24)
+const tagLine = ref<HTMLElement | null>(null)
 const pickedModifiers = ref<PickedModifier[]>([])
 
-const chips = computed((): { id: string; label: string; color?: string }[] => {
+const artistFiltersOpen = ref(true)
+const chips = computed((): { id: string; label: string; color?: string; count?: string }[] => {
   if (section.value === 'artists') {
-    const items: { id: string; label: string; color?: string }[] = [{ id: '', label: '全部' }]
+    const items: { id: string; label: string; color?: string; count?: string }[] = [{ id: '', label: '全部' }]
     if (isLoggedIn.value) {
       items.push({
         id: 'fav',
-        label: favoriteCount.value ? `我的收藏 ${favoriteCount.value}` : '我的收藏',
+        label: '我的收藏',
+        count: favoriteCount.value ? String(favoriteCount.value) : undefined,
       })
       for (const category of artistCategories.value) {
         items.push({
           id: `cat:${category.id}`,
-          label: `${category.name} ${category.artistCount}`,
+          label: category.name,
+          count: String(category.artistCount),
           color: category.color,
         })
       }
     }
-    items.push({ id: 'hot', label: '熱門畫師' })
+    items.push({
+      id: 'tested',
+      label: '已測試過',
+      count: testedCount.value ? String(testedCount.value) : undefined,
+    })
     return items
   }
   if (section.value === 'characters') {
@@ -142,6 +306,34 @@ const chips = computed((): { id: string; label: string; color?: string }[] => {
       ...modifierGroups.value.map((group) => ({
         id: group.category,
         label: CATEGORY_LABEL[group.category] ?? group.category,
+      })),
+    ]
+  }
+  if (section.value === 'camera') {
+    return [
+      {
+        id: '',
+        label: '全部',
+        count: String(lensCatalogTotal.value),
+      },
+      ...lensGroups.value.map((group) => ({
+        id: group.group,
+        label: group.group,
+        count: String(group.tags.length),
+      })),
+    ]
+  }
+  if (section.value === 'style') {
+    return [
+      {
+        id: '',
+        label: '全部',
+        count: String(styleCatalogTotal.value),
+      },
+      ...styleGroups.value.map((group) => ({
+        id: group.group,
+        label: group.group,
+        count: String(group.tags.length),
       })),
     ]
   }
@@ -176,9 +368,95 @@ const flatModifiers = computed(() =>
   visibleModifiers.value.flatMap((group) => group.tags.map((tag) => ({ category: group.category, tag }))),
 )
 
+const visibleLens = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  return lensGroups.value
+    .filter((group) => !seriesFilter.value || group.group === seriesFilter.value)
+    .flatMap((group) => group.tags)
+    .filter((tag) => {
+      if (!needle) {
+        return true
+      }
+      return `${tag.tagEn} ${tag.labelZh}`.toLowerCase().includes(needle)
+    })
+})
+
+const visibleStyles = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  return styleGroups.value
+    .filter((group) => !seriesFilter.value || group.group === seriesFilter.value)
+    .flatMap((group) => group.tags)
+    .filter((tag) => {
+      if (!needle) {
+        return true
+      }
+      return `${tag.tagEn} ${tag.labelZh}`.toLowerCase().includes(needle)
+    })
+})
+
+const pagedLens = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return visibleLens.value.slice(start, start + pageSize.value)
+})
+
+const pagedStyles = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return visibleStyles.value.slice(start, start + pageSize.value)
+})
+
 const pagedModifiers = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return flatModifiers.value.slice(start, start + pageSize.value)
+})
+
+const catalogEmpty = computed(() => {
+  if (loading.value || error.value) {
+    return false
+  }
+  if (section.value === 'artists') {
+    return artists.value.length === 0
+  }
+  if (section.value === 'characters') {
+    return characters.value.length === 0
+  }
+  if (section.value === 'camera') {
+    return visibleLens.value.length === 0
+  }
+  if (section.value === 'style') {
+    return visibleStyles.value.length === 0
+  }
+  return false
+})
+
+const emptyCatalogText = computed(() => {
+  if (section.value === 'camera') {
+    if (!query.value.trim() && lensProtect.value && lensHiddenCount.value > 0) {
+      return '保護模式已開，限制級內容不會顯示。'
+    }
+    return '沒有符合的鏡頭詞。'
+  }
+  if (section.value === 'style') {
+    if (!query.value.trim() && styleProtect.value && styleHiddenCount.value > 0) {
+      return '保護模式已開，限制級內容不會顯示。'
+    }
+    return '沒有符合的畫面風格詞。'
+  }
+  if (section.value === 'characters') {
+    if (characterGroupId.value) {
+      return '這個群組還沒有角色。點卡片上的資料夾就能加入。'
+    }
+    return '沒有符合的角色。'
+  }
+  if (artistChip.value === 'fav') {
+    return '還沒有收藏的畫師。在卡片上按 ♡ 就能加入這裡。'
+  }
+  if (artistChip.value === 'tested') {
+    return '還沒有標成已測試的畫師。在群組選單裡勾選「已測試過」就能加入這裡。'
+  }
+  if (artistChip.value.startsWith('cat:')) {
+    return '這個群組還沒有繪師。點卡片上的圓點就能加入。'
+  }
+  return '沒有符合的畫師。'
 })
 
 const pagedPresets = computed(() => {
@@ -186,31 +464,242 @@ const pagedPresets = computed(() => {
   return visiblePresets.value.slice(start, start + pageSize.value)
 })
 
-const promptText = computed(() => {
-  const parts: string[] = []
-  for (const artist of pickedArtists.value) {
-    parts.push(weighted(artist.tag, artist.weight))
-  }
-  if (pickedCharacter.value) {
-    parts.push(pickedCharacter.value.tag)
-  }
-  for (const category of DRAWER_ORDER) {
-    for (const item of pickedModifiers.value.filter((entry) => entry.category === category)) {
-      parts.push(weighted(item.tagEn, item.weight))
-    }
-  }
-  return parts.join(', ')
+const promptKindsInOrder: DrawerKind[] = ['artists', 'characters', ...DRAWER_ORDER]
+
+const promptText = computed(() => orderedPhrases().flatMap(phraseTokens).join(', '))
+
+const promptKinds = computed(() => {
+  const kinds = [
+    {
+      id: 'artists' as const,
+      label: KIND_LABEL.artists,
+      count: pickedArtists.value.length + pickedBundles.value.filter((item) => item.kind === 'artists').length,
+    },
+    {
+      id: 'characters' as const,
+      label: KIND_LABEL.characters,
+      count: pickedCharacters.value.length + pickedBundles.value.filter((item) => item.kind === 'characters').length,
+    },
+    ...DRAWER_ORDER.map((category) => ({
+      id: category,
+      label: KIND_LABEL[category],
+      count: pickedModifiers.value.filter((item) => item.category === category).length
+        + pickedBundles.value.filter((item) => item.kind === category).length,
+    })),
+  ]
+  return [
+    { id: 'all' as const, label: 'All', count: kinds.reduce((sum, kind) => sum + kind.count, 0) },
+    ...kinds,
+  ]
 })
 
-const modifiersByCategory = computed(() =>
-  DRAWER_ORDER.map((category) => ({
-    category,
-    label: CATEGORY_LABEL[category] ?? category,
-    items: pickedModifiers.value.filter((item) => item.category === category),
-  })).filter((group) => group.items.length),
+function phrasesFor(kind: DrawerKind) {
+  const bundles = pickedBundles.value
+    .filter((item) => item.kind === kind)
+    .map((item) => ({
+      key: `bundle:${item.id}`,
+      label: item.name,
+      thumb: item.thumb,
+      count: Math.max(item.tags.length, 1),
+      weight: item.weight ?? 1,
+      muted: item.muted ?? false,
+      tokens: item.tags,
+      detail: item.tags.join(', '),
+    }))
+  let items
+  if (kind === 'artists') {
+    items = [
+      ...pickedArtists.value.map((artist) => ({
+        key: `artist:${artist.tag}`,
+        label: artist.name,
+        thumb: artist.thumbnailUrl,
+        count: 1,
+        weight: artist.weight,
+        muted: artist.muted ?? false,
+        tokens: [artist.tag],
+        detail: artist.tag.replaceAll('_', ' '),
+      })),
+      ...bundles,
+    ]
+  } else if (kind === 'characters') {
+    items = [
+      ...pickedCharacters.value.map((character) => ({
+        key: `character:${character.tag}`,
+        label: character.name,
+        thumb: character.thumbnailUrl,
+        count: 1,
+        weight: character.weight,
+        muted: character.muted ?? false,
+        tokens: [character.tag],
+        detail: character.tag.replaceAll('_', ' '),
+      })),
+      ...bundles,
+    ]
+  } else {
+    items = [
+      ...pickedModifiers.value
+        .filter((item) => item.category === kind)
+        .map((item) => ({
+          key: `modifier:${item.tagEn}`,
+          label: item.thumbnailUrl ? item.tagEn.replaceAll('_', ' ') : (item.labelZh || item.tagEn),
+          thumb: item.thumbnailUrl ?? null,
+          count: 1,
+          weight: item.weight,
+          muted: item.muted ?? false,
+          tokens: [item.tagEn],
+          detail: item.thumbnailUrl ? item.labelZh : item.tagEn,
+        })),
+      ...bundles,
+    ]
+  }
+  const order = phraseOrders.value[kind] ?? []
+  const ranked = new Map(items.map((item) => [item.key, item]))
+  const sorted = []
+  for (const key of order) {
+    const item = ranked.get(key)
+    if (!item) {
+      continue
+    }
+    sorted.push(item)
+    ranked.delete(key)
+  }
+  sorted.push(...ranked.values())
+  return sorted.map((item) => ({ ...item, kindLabel: KIND_LABEL[kind], group: kind }))
+}
+
+function orderedPhrases() {
+  const items = promptKindsInOrder.flatMap((kind) => phrasesFor(kind))
+  const order = phraseOrders.value.all ?? []
+  if (!order.length) {
+    return items
+  }
+  const ranked = new Map(items.map((item) => [item.key, item]))
+  const sorted = []
+  for (const key of order) {
+    const item = ranked.get(key)
+    if (!item) {
+      continue
+    }
+    sorted.push(item)
+    ranked.delete(key)
+  }
+  sorted.push(...ranked.values())
+  return sorted
+}
+
+function isUnitWeight(weight: number) {
+  return Math.abs(weight - 1) < 0.001
+}
+
+function roundWeight(weight: number) {
+  return Math.round(weight * 100) / 100
+}
+
+function formatTag(tag: string, weight: number, group: DrawerKind, mode: SyntaxMode) {
+  if (mode === 'plain') {
+    return tag.replaceAll('_', ' ')
+  }
+  if (mode === 'illustrious') {
+    const body = tag.replaceAll('(', '\\(').replaceAll(')', '\\)')
+    return isUnitWeight(weight) ? body : `(${body}:${roundWeight(weight)})`
+  }
+  if (mode === 'novelai') {
+    const spaced = tag.replaceAll('_', ' ')
+    const body = group === 'artists' ? `artist:${spaced}` : spaced
+    return isUnitWeight(weight) ? body : `${roundWeight(weight)}::${body}::`
+  }
+  const spaced = tag.replaceAll('_', ' ').replaceAll('(', '\\(').replaceAll(')', '\\)')
+  const body = group === 'artists' ? `@${spaced}` : spaced
+  return isUnitWeight(weight) ? body : `(${body}:${roundWeight(weight)})`
+}
+
+function phraseTokens(phrase: { weight: number; tokens: string[]; muted?: boolean; group: DrawerKind }) {
+  if (phrase.muted) {
+    return []
+  }
+  return phrase.tokens.filter(Boolean).map((tag) => formatTag(tag, phrase.weight, phrase.group, syntaxMode.value))
+}
+
+function phrasePreview(phrase: { weight: number; tokens: string[]; group: DrawerKind }) {
+  return phrase.tokens.filter(Boolean).map((tag) => formatTag(tag, phrase.weight, phrase.group, syntaxMode.value)).join(', ')
+}
+
+const activePhrases = computed(() =>
+  drawerKind.value === 'all' ? orderedPhrases() : phrasesFor(drawerKind.value),
 )
+const selectedPhrase = computed(() => activePhrases.value.find((item) => item.key === selectedKey.value) ?? null)
+const dragPhrase = computed(() => activePhrases.value.find((item) => item.key === dragKey.value) ?? null)
+
+const phraseEmpty = computed(() => {
+  if (drawerKind.value === 'all') {
+    return '尚未加入提示詞'
+  }
+  if (drawerKind.value === 'artists') {
+    return '尚未加入畫師'
+  }
+  if (drawerKind.value === 'characters') {
+    return '尚未加入角色'
+  }
+  return '尚未加入'
+})
+
+const reusableCopies = computed(() => recentCopies.value.filter(isReusableCopy))
+
+const addedMaterials = computed(() => {
+  const live = orderedPhrases().map((item) => ({
+    id: `live:${item.key}`,
+    name: item.label,
+    thumb: item.thumb,
+  }))
+  const liveKeys = new Set(orderedPhrases().map((item) => item.key))
+  const history = reusableCopies.value
+    .filter((item) => !liveKeys.has(item.id) && !liveKeys.has(item.id.replace(/:(trigger|all)$/, '')))
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      thumb: item.thumb,
+    }))
+  return [...live, ...history]
+})
+
+const materialChips = computed(() => {
+  if (materialTab.value === 'recent') {
+    return addedMaterials.value
+  }
+  return [
+    ...savedArtists.value.map((artist) => ({
+      id: `fav-artist:${artist.tag}`,
+      name: artist.name,
+      thumb: artist.thumbnailUrl,
+    })),
+    ...favoriteCharacters.value.map((character) => ({
+      id: `fav-character:${character.tag}`,
+      name: character.name,
+      thumb: character.thumbnailUrl,
+    })),
+    ...favoriteLenses.value.map((tag) => ({
+      id: `fav-lens:${tag.tagEn}`,
+      name: tag.tagEn.replaceAll('_', ' '),
+      thumb: tag.previewUrl,
+    })),
+  ]
+})
 
 let searchTimer = 0
+
+watch([drawerOpen, () => activePhrases.value.length, () => promptKinds.value.length], () => {
+  void nextTick(syncStrips)
+}, { immediate: true })
+
+watch(selectedKey, () => {
+  void nextTick(syncTuneAnchor)
+})
+
+watch([drawerOpen, materialTab], () => {
+  if (drawerOpen.value && materialTab.value === 'saved') {
+    void loadSavedArtists()
+  }
+})
 
 watch(query, () => {
   window.clearTimeout(searchTimer)
@@ -224,9 +713,15 @@ watch(query, () => {
 
 watch(() => user.value?.id ?? 'guest', () => {
   favoriteCharacters.value = readFavoriteCharacters()
+  favoriteLenses.value = readFavoriteLenses()
+  lensCategories.value = readLensCategories()
+  lensLinks.value = readLensLinks()
+  favoriteStyles.value = readFavoriteStyles()
+  styleCategories.value = readStyleCategories()
+  styleLinks.value = readStyleLinks()
   marks.value = {}
   menuTag.value = null
-  if (!isLoggedIn.value && (artistChip.value === 'fav' || artistChip.value.startsWith('cat:'))) {
+  if (!isLoggedIn.value && (artistChip.value === 'fav' || artistChip.value === 'tested' || artistChip.value.startsWith('cat:'))) {
     artistChip.value = ''
     page.value = 1
   }
@@ -253,11 +748,17 @@ watch(section, () => {
   void reload()
 })
 
-watch([flatModifiers, visiblePresets, section, pageSize], () => {
-  if (section.value !== 'modifiers' && section.value !== 'presets') {
+watch([flatModifiers, visibleLens, visibleStyles, visiblePresets, section, pageSize], () => {
+  if (section.value !== 'modifiers' && section.value !== 'presets' && section.value !== 'camera' && section.value !== 'style') {
     return
   }
-  const total = section.value === 'modifiers' ? flatModifiers.value.length : visiblePresets.value.length
+  const total = section.value === 'modifiers'
+    ? flatModifiers.value.length
+    : section.value === 'camera'
+      ? visibleLens.value.length
+      : section.value === 'style'
+        ? visibleStyles.value.length
+        : visiblePresets.value.length
   totalElements.value = total
   totalPages.value = total === 0 ? 0 : Math.ceil(total / pageSize.value)
   if (totalPages.value > 0 && page.value > totalPages.value) {
@@ -266,6 +767,17 @@ watch([flatModifiers, visiblePresets, section, pageSize], () => {
 })
 
 function stepPreview(direction: number) {
+  if (previewLens.value) {
+    const list = section.value === 'style' ? pagedStyles.value : pagedLens.value
+    if (!list.length) {
+      return
+    }
+    const current = previewLens.value
+    const index = list.findIndex((item) => item.group === current.group && item.tagEn === current.tagEn)
+    const start = index < 0 ? 0 : index
+    previewLens.value = list[(start + direction + list.length) % list.length]
+    return
+  }
   const character = previewCharacter.value
   const artist = previewArtist.value
   const list = character ? characters.value : artist ? artists.value : []
@@ -284,12 +796,13 @@ function stepPreview(direction: number) {
 }
 
 function onPreviewKey(event: KeyboardEvent) {
-  if (!previewCharacter.value && !previewArtist.value) {
+  if (!previewCharacter.value && !previewArtist.value && !previewLens.value) {
     return
   }
   if (event.key === 'Escape') {
     previewCharacter.value = null
     previewArtist.value = null
+    previewLens.value = null
     return
   }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -306,10 +819,12 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onPreviewKey)
+  window.clearTimeout(promptCopyTimer)
+  window.clearTimeout(slipTimer)
 })
 
 function markOf(tag: string) {
-  return marks.value[tag] ?? { favorite: false, categoryIds: [] as number[] }
+  return marks.value[tag] ?? { favorite: false, categoryIds: [] as number[], tested: false }
 }
 
 function primaryColor(tag: string) {
@@ -334,6 +849,222 @@ function persistFavoriteCharacters() {
   localStorage.setItem(characterFavoriteKey(), JSON.stringify(favoriteCharacters.value))
 }
 
+function lensStoreKey(base: string) {
+  return `${base}.${user.value?.id ?? 'guest'}`
+}
+
+function readStoredList<T>(key: string, keep: (item: T) => boolean): T[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '[]') as T[]
+    return Array.isArray(raw) ? raw.filter(keep) : []
+  } catch {
+    return []
+  }
+}
+
+function readFavoriteLenses(): LensTag[] {
+  return readStoredList<LensTag>(lensStoreKey(LENS_FAVORITE_KEY), (item) => Boolean(item?.tagEn))
+}
+
+function readLensCategories(): ArtistCategory[] {
+  return readStoredList<ArtistCategory>(lensStoreKey(LENS_CATEGORY_KEY), (item) => Boolean(item?.id && item?.name))
+}
+
+function readLensLinks() {
+  return readStoredList<{ categoryId: number; tagEn: string }>(
+    lensStoreKey(LENS_LINK_KEY),
+    (item) => Boolean(item?.categoryId && item?.tagEn),
+  )
+}
+
+function persistLensLibrary() {
+  localStorage.setItem(lensStoreKey(LENS_FAVORITE_KEY), JSON.stringify(favoriteLenses.value))
+  localStorage.setItem(lensStoreKey(LENS_CATEGORY_KEY), JSON.stringify(lensCategories.value))
+  localStorage.setItem(lensStoreKey(LENS_LINK_KEY), JSON.stringify(lensLinks.value))
+}
+
+function readFavoriteStyles(): LensTag[] {
+  return readStoredList<LensTag>(lensStoreKey(STYLE_FAVORITE_KEY), (item) => Boolean(item?.tagEn))
+}
+
+function readStyleCategories(): ArtistCategory[] {
+  return readStoredList<ArtistCategory>(lensStoreKey(STYLE_CATEGORY_KEY), (item) => Boolean(item?.id && item?.name))
+}
+
+function readStyleLinks() {
+  return readStoredList<{ categoryId: number; tagEn: string }>(
+    lensStoreKey(STYLE_LINK_KEY),
+    (item) => Boolean(item?.categoryId && item?.tagEn),
+  )
+}
+
+function persistStyleLibrary() {
+  localStorage.setItem(lensStoreKey(STYLE_FAVORITE_KEY), JSON.stringify(favoriteStyles.value))
+  localStorage.setItem(lensStoreKey(STYLE_CATEGORY_KEY), JSON.stringify(styleCategories.value))
+  localStorage.setItem(lensStoreKey(STYLE_LINK_KEY), JSON.stringify(styleLinks.value))
+}
+
+function styleFavorite(tagEn: string) {
+  return favoriteStyles.value.some((item) => item.tagEn === tagEn)
+}
+
+function styleColor(tagEn: string) {
+  const link = styleLinks.value.find((item) => item.tagEn === tagEn)
+  return styleCategories.value.find((item) => item.id === link?.categoryId)?.color ?? ''
+}
+
+function recountStyleCategories() {
+  styleCategories.value = styleCategories.value.map((category) => ({
+    ...category,
+    artistCount: styleLinks.value.filter((item) => item.categoryId === category.id).length,
+  }))
+}
+
+function toggleStyleFavorite(tag: LensTag) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  favoriteStyles.value = styleFavorite(tag.tagEn)
+    ? favoriteStyles.value.filter((item) => item.tagEn !== tag.tagEn)
+    : [tag, ...favoriteStyles.value]
+  persistStyleLibrary()
+}
+
+function openStyleFolder(tag: LensTag, event: MouseEvent) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  if (menuTag.value === tag.tagEn && menuKind.value === 'style') {
+    menuTag.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuPos.value = {
+    top: rect.bottom + 8,
+    left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
+  }
+  menuKind.value = 'style'
+  menuTag.value = tag.tagEn
+}
+
+function toggleStyleCategory(categoryId: number) {
+  if (!menuTag.value) {
+    return
+  }
+  const tagEn = menuTag.value
+  const exists = styleLinks.value.some((item) => item.categoryId === categoryId && item.tagEn === tagEn)
+  styleLinks.value = exists
+    ? styleLinks.value.filter((item) => !(item.categoryId === categoryId && item.tagEn === tagEn))
+    : [...styleLinks.value, { categoryId, tagEn }]
+  recountStyleCategories()
+  persistStyleLibrary()
+}
+
+function lensFavorite(tagEn: string) {
+  return favoriteLenses.value.some((item) => item.tagEn === tagEn)
+}
+
+function lensColor(tagEn: string) {
+  const link = lensLinks.value.find((item) => item.tagEn === tagEn)
+  return lensCategories.value.find((item) => item.id === link?.categoryId)?.color ?? ''
+}
+
+function recountLensCategories() {
+  lensCategories.value = lensCategories.value.map((category) => ({
+    ...category,
+    artistCount: lensLinks.value.filter((item) => item.categoryId === category.id).length,
+  }))
+}
+
+function toggleLensFavorite(tag: LensTag) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  favoriteLenses.value = lensFavorite(tag.tagEn)
+    ? favoriteLenses.value.filter((item) => item.tagEn !== tag.tagEn)
+    : [tag, ...favoriteLenses.value]
+  persistLensLibrary()
+}
+
+function openLensFolder(tag: LensTag, event: MouseEvent) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  if (menuTag.value === tag.tagEn && menuKind.value === 'lens') {
+    menuTag.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuPos.value = {
+    top: rect.bottom + 8,
+    left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
+  }
+  menuKind.value = 'lens'
+  menuTag.value = tag.tagEn
+}
+
+function toggleLensCategory(categoryId: number) {
+  if (!menuTag.value) {
+    return
+  }
+  const tagEn = menuTag.value
+  const exists = lensLinks.value.some((item) => item.categoryId === categoryId && item.tagEn === tagEn)
+  lensLinks.value = exists
+    ? lensLinks.value.filter((item) => !(item.categoryId === categoryId && item.tagEn === tagEn))
+    : [...lensLinks.value, { categoryId, tagEn }]
+  recountLensCategories()
+  persistLensLibrary()
+}
+
+function menuCategories() {
+  if (menuKind.value === 'artist') {
+    return artistCategories.value
+  }
+  if (menuKind.value === 'character') {
+    return characterCategories.value
+  }
+  if (menuKind.value === 'style') {
+    return styleCategories.value
+  }
+  return lensCategories.value
+}
+
+function menuCategoryOn(id: number) {
+  if (!menuTag.value) {
+    return false
+  }
+  if (menuKind.value === 'artist') {
+    return markOf(menuTag.value).categoryIds.includes(id)
+  }
+  if (menuKind.value === 'character') {
+    return characterMarkOf(menuTag.value).categoryIds.includes(id)
+  }
+  if (menuKind.value === 'style') {
+    return styleLinks.value.some((item) => item.categoryId === id && item.tagEn === menuTag.value)
+  }
+  return lensLinks.value.some((item) => item.categoryId === id && item.tagEn === menuTag.value)
+}
+
+function onMenuCategory(id: number) {
+  if (menuKind.value === 'artist') {
+    void onToggleCategory(id)
+    return
+  }
+  if (menuKind.value === 'character') {
+    void onToggleCharacterCategory(id)
+    return
+  }
+  if (menuKind.value === 'style') {
+    toggleStyleCategory(id)
+    return
+  }
+  toggleLensCategory(id)
+}
+
 function isCharacterFavorite(tag: string) {
   return favoriteCharacters.value.some((item) => item.tag === tag)
 }
@@ -348,13 +1079,21 @@ function toggleCharacterFavorite(character: PromptCharacter) {
 async function loadLibrary() {
   if (!token.value) {
     artistCategories.value = []
+    characterCategories.value = []
+    characterGroupId.value = ''
     favoriteCount.value = 0
+    testedCount.value = 0
     return
   }
   try {
     const library = await listArtistLibrary(token.value)
     artistCategories.value = library.categories
     favoriteCount.value = library.favoriteCount
+    testedCount.value = library.testedCount
+    characterCategories.value = await listCharacterCategories(token.value)
+    if (characterGroupId.value && !characterCategories.value.some((item) => String(item.id) === characterGroupId.value)) {
+      characterGroupId.value = ''
+    }
     if (artistChip.value.startsWith('cat:')) {
       const id = Number(artistChip.value.slice(4))
       if (!library.categories.some((item) => item.id === id)) {
@@ -372,10 +1111,14 @@ async function refreshMarks() {
     marks.value = {}
     return
   }
-  const rows = await lookupArtistMarks(token.value, artists.value.map((item) => item.tag))
+  const slugs = artists.value.map((item) => item.tag)
+  const rows = []
+  for (let index = 0; index < slugs.length; index += 80) {
+    rows.push(...await lookupArtistMarks(token.value, slugs.slice(index, index + 80)))
+  }
   const next: Record<string, { favorite: boolean; categoryIds: number[] }> = {}
   for (const row of rows) {
-    next[row.artistSlug] = { favorite: row.favorite, categoryIds: row.categoryIds }
+    next[row.artistSlug] = { favorite: row.favorite, categoryIds: row.categoryIds, tested: row.tested }
   }
   marks.value = next
 }
@@ -383,7 +1126,7 @@ async function refreshMarks() {
 function rememberMark(mark: { artistSlug: string; favorite: boolean; categoryIds: number[] }) {
   marks.value = {
     ...marks.value,
-    [mark.artistSlug]: { favorite: mark.favorite, categoryIds: mark.categoryIds },
+    [mark.artistSlug]: { favorite: mark.favorite, categoryIds: mark.categoryIds, tested: mark.tested },
   }
 }
 
@@ -404,7 +1147,7 @@ function openFolder(artist: PromptArtist, event: MouseEvent) {
     openLogin()
     return
   }
-  if (menuTag.value === artist.tag) {
+  if (menuTag.value === artist.tag && menuKind.value === 'artist') {
     menuTag.value = null
     return
   }
@@ -413,7 +1156,88 @@ function openFolder(artist: PromptArtist, event: MouseEvent) {
     top: rect.bottom + 8,
     left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
   }
+  menuKind.value = 'artist'
   menuTag.value = artist.tag
+}
+
+function openCharacterFolder(character: PromptCharacter, event: MouseEvent) {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  if (menuTag.value === character.tag && menuKind.value === 'character') {
+    menuTag.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuPos.value = {
+    top: rect.bottom + 8,
+    left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
+  }
+  menuKind.value = 'character'
+  menuTag.value = character.tag
+}
+
+function characterMarkOf(tag: string) {
+  return characterMarks.value[tag] ?? { categoryIds: [] as number[] }
+}
+
+function characterColor(tag: string) {
+  const id = characterMarkOf(tag).categoryIds[0]
+  return characterCategories.value.find((item) => item.id === id)?.color ?? ''
+}
+
+async function refreshCharacterMarks() {
+  if (!token.value || !characters.value.length) {
+    characterMarks.value = {}
+    return
+  }
+  const tags = characters.value.map((item) => item.tag)
+  const rows: { characterTag: string; categoryIds: number[] }[] = []
+  for (let index = 0; index < tags.length; index += 80) {
+    rows.push(...await lookupCharacterMarks(token.value, tags.slice(index, index + 80)))
+  }
+  const next: Record<string, { categoryIds: number[] }> = {}
+  for (const row of rows) {
+    next[row.characterTag] = { categoryIds: row.categoryIds }
+  }
+  characterMarks.value = next
+}
+
+function setCharacterGroup(value: string) {
+  if (value && !token.value) {
+    openLogin()
+    return
+  }
+  if (characterGroupId.value === value) {
+    return
+  }
+  characterGroupId.value = value
+  page.value = 1
+  void reload()
+}
+
+async function onToggleCharacterCategory(categoryId: number) {
+  if (!token.value || !menuTag.value) {
+    openLogin()
+    return
+  }
+  const tag = menuTag.value
+  const mark = await toggleCharacterCategory(token.value, categoryId, tag)
+  characterMarks.value = {
+    ...characterMarks.value,
+    [tag]: { categoryIds: mark.categoryIds },
+  }
+  await loadLibrary()
+  if (characterGroupId.value && !mark.categoryIds.includes(Number(characterGroupId.value))) {
+    const next = characters.value.filter((item) => item.tag !== tag)
+    characters.value = next
+    totalElements.value = Math.max(0, totalElements.value - 1)
+    totalPages.value = totalElements.value === 0 ? 0 : Math.ceil(totalElements.value / pageSize.value)
+    if (menuTag.value === tag) {
+      menuTag.value = null
+    }
+  }
 }
 
 async function onToggleCategory(categoryId: number) {
@@ -427,15 +1251,93 @@ async function onToggleCategory(categoryId: number) {
   }
 }
 
+function dropArtistFromView(tag: string) {
+  const next = artists.value.filter((item) => item.tag !== tag)
+  if (next.length === artists.value.length) {
+    return
+  }
+  artists.value = next
+  totalElements.value = Math.max(0, totalElements.value - 1)
+  totalPages.value = totalElements.value === 0 ? 0 : Math.ceil(totalElements.value / pageSize.value)
+  if (menuTag.value === tag) {
+    menuTag.value = null
+  }
+  if (!artists.value.length && page.value > 1) {
+    page.value -= 1
+    void reload()
+  }
+}
+
+async function onToggleTested() {
+  if (!token.value || !menuTag.value) {
+    openLogin()
+    return
+  }
+  const tag = menuTag.value
+  const previous = markOf(tag).tested
+  const mark = await toggleArtistTested(token.value, tag)
+  rememberMark(mark)
+  if (mark.tested !== previous) {
+    testedCount.value = Math.max(0, testedCount.value + (mark.tested ? 1 : -1))
+  }
+  const hideFromMain = artistChip.value === '' && mark.tested
+  const hideFromTested = artistChip.value === 'tested' && !mark.tested
+  if (hideFromMain || hideFromTested) {
+    dropArtistFromView(tag)
+  }
+}
+
 async function addCategory() {
-  if (!token.value || categoryBusy.value) {
+  if (categoryBusy.value) {
+    return
+  }
+  if (manageTarget.value === 'lens' || manageTarget.value === 'style') {
+    const name = categoryName.value.trim()
+    if (!name) {
+      return
+    }
+    if (manageTarget.value === 'style') {
+      styleCategories.value = [
+        ...styleCategories.value,
+        {
+          id: Date.now(),
+          name,
+          color: categoryColor.value,
+          sortOrder: styleCategories.value.length,
+          artistCount: 0,
+        },
+      ]
+      categoryName.value = ''
+      categoryColor.value = ARTIST_CATEGORY_COLORS[styleCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+      persistStyleLibrary()
+      return
+    }
+    lensCategories.value = [
+      ...lensCategories.value,
+      {
+        id: Date.now(),
+        name,
+        color: categoryColor.value,
+        sortOrder: lensCategories.value.length,
+        artistCount: 0,
+      },
+    ]
+    categoryName.value = ''
+    categoryColor.value = ARTIST_CATEGORY_COLORS[lensCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+    persistLensLibrary()
+    return
+  }
+  if (!token.value) {
     return
   }
   categoryBusy.value = true
   try {
-    await createArtistCategory(token.value, { name: categoryName.value, color: categoryColor.value })
+    await (manageTarget.value === 'character'
+      ? createCharacterCategory(token.value, { name: categoryName.value, color: categoryColor.value })
+      : createArtistCategory(token.value, { name: categoryName.value, color: categoryColor.value }))
     categoryName.value = ''
-    categoryColor.value = ARTIST_CATEGORY_COLORS[artistCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+    const count = manageTarget.value === 'character' ? characterCategories.value.length : artistCategories.value.length
+    categoryColor.value = ARTIST_CATEGORY_COLORS[count % ARTIST_CATEGORY_COLORS.length]
     await loadLibrary()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '新增群組失敗'
@@ -445,35 +1347,84 @@ async function addCategory() {
 }
 
 async function renameCategory(category: ArtistCategory, name: string) {
-  if (!token.value || name.trim() === category.name) {
+  if (name.trim() === category.name) {
     return
   }
-  await updateArtistCategory(token.value, category.id, { name })
+  if (manageTarget.value === 'lens') {
+    lensCategories.value = lensCategories.value.map((item) => (
+      item.id === category.id ? { ...item, name: name.trim() } : item
+    ))
+    persistLensLibrary()
+    return
+  }
+  if (manageTarget.value === 'style') {
+    styleCategories.value = styleCategories.value.map((item) => (
+      item.id === category.id ? { ...item, name: name.trim() } : item
+    ))
+    persistStyleLibrary()
+    return
+  }
+  if (!token.value) {
+    return
+  }
+  await (manageTarget.value === 'character'
+    ? updateCharacterCategory(token.value, category.id, { name })
+    : updateArtistCategory(token.value, category.id, { name }))
   await loadLibrary()
 }
 
 async function recolorCategory(category: ArtistCategory, color: string) {
-  if (!token.value || color === category.color) {
+  if (color === category.color) {
     return
   }
-  await updateArtistCategory(token.value, category.id, { color })
+  if (manageTarget.value === 'lens') {
+    lensCategories.value = lensCategories.value.map((item) => (
+      item.id === category.id ? { ...item, color } : item
+    ))
+    persistLensLibrary()
+    return
+  }
+  if (manageTarget.value === 'style') {
+    styleCategories.value = styleCategories.value.map((item) => (
+      item.id === category.id ? { ...item, color } : item
+    ))
+    persistStyleLibrary()
+    return
+  }
+  if (!token.value) {
+    return
+  }
+  await (manageTarget.value === 'character'
+    ? updateCharacterCategory(token.value, category.id, { color })
+    : updateArtistCategory(token.value, category.id, { color }))
   await loadLibrary()
 }
 
 async function removeCategory(category: ArtistCategory) {
+  if (manageTarget.value === 'lens') {
+    lensCategories.value = lensCategories.value.filter((item) => item.id !== category.id)
+    lensLinks.value = lensLinks.value.filter((item) => item.categoryId !== category.id)
+    persistLensLibrary()
+    return
+  }
+  if (manageTarget.value === 'style') {
+    styleCategories.value = styleCategories.value.filter((item) => item.id !== category.id)
+    styleLinks.value = styleLinks.value.filter((item) => item.categoryId !== category.id)
+    persistStyleLibrary()
+    return
+  }
   if (!token.value) {
     return
   }
-  await deleteArtistCategory(token.value, category.id)
-  await loadLibrary()
-}
-
-function weighted(tag: string, weight: number) {
-  const rounded = Math.round(weight * 100) / 100
-  if (Math.abs(rounded - 1) < 0.001) {
-    return tag
+  await (manageTarget.value === 'character'
+    ? deleteCharacterCategory(token.value, category.id)
+    : deleteArtistCategory(token.value, category.id))
+  if (manageTarget.value === 'character' && characterGroupId.value === String(category.id)) {
+    characterGroupId.value = ''
+    page.value = 1
+    void reload()
   }
-  return `(${tag}:${rounded})`
+  await loadLibrary()
 }
 
 function artistSelected(tag: string) {
@@ -484,35 +1435,379 @@ function modifierSelected(tag: ModifierTag) {
   return pickedModifiers.value.some((item) => item.category === tag.category && item.tagEn === tag.tagEn)
 }
 
-function openDrawer() {
-  drawerOpen.value = true
+const shownCount = ref(0)
+const badgeBump = ref(false)
+
+function promptTotal() {
+  return pickedArtists.value.length
+    + pickedCharacters.value.length
+    + pickedModifiers.value.length
+    + pickedBundles.value.length
 }
 
-function toggleArtist(artist: PromptArtist) {
-  if (artistSelected(artist.tag)) {
-    pickedArtists.value = pickedArtists.value.filter((item) => item.tag !== artist.tag)
+function landBadge() {
+  const next = promptTotal()
+  const grew = next > shownCount.value
+  shownCount.value = next
+  if (!grew) {
     return
   }
-  const suggested = artist.weightSuggestion == null ? 1.15 : Number(artist.weightSuggestion)
-  pickedArtists.value = [...pickedArtists.value, { tag: artist.tag, name: artist.name, weight: suggested }]
-  openDrawer()
-}
-
-function nudgeArtist(tag: string, direction: number) {
-  pickedArtists.value = pickedArtists.value.map((item) => {
-    if (item.tag !== tag) {
-      return item
-    }
-    const next = Math.min(2.5, Math.max(0.1, item.weight + direction * weightStep.value))
-    return { ...item, weight: Math.round(next * 100) / 100 }
+  badgeBump.value = false
+  requestAnimationFrame(() => {
+    badgeBump.value = true
   })
 }
 
-function chooseCharacter(character: PromptCharacter) {
-  pickedCharacter.value = pickedCharacter.value?.tag === character.tag ? null : character
-  if (pickedCharacter.value) {
-    openDrawer()
+function releaseBadge() {
+  shownCount.value = promptTotal()
+}
+
+function flyToPrompt(event?: Event) {
+  const target = document.querySelector<HTMLElement>('.fab-icon.gold')
+  const current = event?.currentTarget
+  if (!target || !(current instanceof HTMLElement) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    landBadge()
+    return
   }
+  const card = current.closest('article, figure')
+  const img = card?.querySelector('img') ?? null
+  const from = (img ?? current).getBoundingClientRect()
+  const to = target.getBoundingClientRect()
+  const ghost = img ? document.createElement('img') : document.createElement('div')
+  if (ghost instanceof HTMLImageElement && img) {
+    ghost.src = img.currentSrc || img.src
+    ghost.alt = ''
+  } else {
+    ghost.textContent = (current.textContent || '').trim().slice(0, 8)
+  }
+  Object.assign(ghost.style, {
+    position: 'fixed',
+    zIndex: '80',
+    left: `${from.left}px`,
+    top: `${from.top}px`,
+    width: `${Math.max(from.width, 36)}px`,
+    height: `${Math.max(from.height, 36)}px`,
+    objectFit: 'cover',
+    objectPosition: 'top center',
+    borderRadius: '10px',
+    pointerEvents: 'none',
+    display: 'grid',
+    placeItems: 'center',
+    background: '#fffdf8',
+    color: '#1e2420',
+    font: '600 12px "Microsoft JhengHei", sans-serif',
+    boxShadow: '0 12px 24px rgba(30, 36, 32, 0.18)',
+  })
+  document.body.appendChild(ghost)
+  const dx = to.left + to.width / 2 - (from.left + from.width / 2)
+  const dy = to.top + to.height / 2 - (from.top + from.height / 2)
+  const animation = ghost.animate([
+    { transform: 'translate(0px, 0px) scale(1)', opacity: 1 },
+    { transform: `translate(${dx * 0.42}px, ${Math.min(dy, 0) - 140}px) scale(0.55)`, opacity: 1, offset: 0.55 },
+    { transform: `translate(${dx}px, ${dy}px) scale(0.16)`, opacity: 0.2 },
+  ], { duration: 640, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' })
+  animation.onfinish = () => {
+    ghost.remove()
+    landBadge()
+  }
+}
+
+function toggleArtist(artist: PromptArtist, event?: Event) {
+  if (artistSelected(artist.tag)) {
+    pickedArtists.value = pickedArtists.value.filter((item) => item.tag !== artist.tag)
+    releaseBadge()
+    return
+  }
+  pickedArtists.value = [...pickedArtists.value, {
+    tag: artist.tag,
+    name: artist.name,
+    weight: 1,
+    thumbnailUrl: artist.thumbnailUrl,
+  }]
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+  rememberCopy({
+    id: `artist:${artist.tag}`,
+    name: artist.name,
+    tags: [artist.tag.replaceAll('_', ' ')],
+    thumb: artist.thumbnailUrl,
+    kind: 'artists',
+  })
+}
+
+function stepWeight(weight: number, direction: number) {
+  const next = Math.min(2.5, Math.max(0.1, weight + direction * weightStep.value))
+  return Math.round(next * 100) / 100
+}
+
+function writePhraseWeight(key: string, weight: number) {
+  const next = Math.round(Math.min(2.5, Math.max(0.1, weight)) * 100) / 100
+  if (key.startsWith('artist:')) {
+    const tag = key.slice('artist:'.length)
+    pickedArtists.value = pickedArtists.value.map((item) => (item.tag === tag ? { ...item, weight: next } : item))
+    return
+  }
+  if (key.startsWith('character:')) {
+    const tag = key.slice('character:'.length)
+    pickedCharacters.value = pickedCharacters.value.map((item) => (item.tag === tag ? { ...item, weight: next } : item))
+    return
+  }
+  if (key.startsWith('modifier:')) {
+    const tagEn = key.slice('modifier:'.length)
+    pickedModifiers.value = pickedModifiers.value.map((item) => {
+      if (item.tagEn !== tagEn || (drawerKind.value !== 'all' && item.category !== drawerKind.value)) {
+        return item
+      }
+      return { ...item, weight: next }
+    })
+    return
+  }
+  if (key.startsWith('bundle:')) {
+    const id = key.slice('bundle:'.length)
+    pickedBundles.value = pickedBundles.value.map((item) => (item.id === id ? { ...item, weight: next } : item))
+  }
+}
+
+function nudgePhrase(key: string, direction: number) {
+  const current = activePhrases.value.find((item) => item.key === key)
+  if (!current) {
+    return
+  }
+  writePhraseWeight(key, stepWeight(current.weight, direction))
+}
+
+function clearPhraseWeight(key: string) {
+  writePhraseWeight(key, 1)
+}
+
+function setPhraseMuted(key: string, muted: boolean) {
+  if (key.startsWith('artist:')) {
+    const tag = key.slice('artist:'.length)
+    pickedArtists.value = pickedArtists.value.map((item) => (item.tag === tag ? { ...item, muted } : item))
+    return
+  }
+  if (key.startsWith('character:')) {
+    const tag = key.slice('character:'.length)
+    pickedCharacters.value = pickedCharacters.value.map((item) => (item.tag === tag ? { ...item, muted } : item))
+    return
+  }
+  if (key.startsWith('modifier:')) {
+    const tagEn = key.slice('modifier:'.length)
+    pickedModifiers.value = pickedModifiers.value.map((item) => {
+      if (item.tagEn !== tagEn || (drawerKind.value !== 'all' && item.category !== drawerKind.value)) {
+        return item
+      }
+      return { ...item, muted }
+    })
+    return
+  }
+  if (key.startsWith('bundle:')) {
+    const id = key.slice('bundle:'.length)
+    pickedBundles.value = pickedBundles.value.map((item) => (item.id === id ? { ...item, muted } : item))
+  }
+}
+
+function formatWeight(weight: number) {
+  const rounded = Math.round(weight * 100) / 100
+  const text = Number.isInteger(rounded) ? rounded.toFixed(1) : String(rounded)
+  return `×${text}`
+}
+
+function syncTuneAnchor() {
+  const line = tagLine.value
+  const phrase = selectedPhrase.value
+  if (!line || !phrase) {
+    return
+  }
+  const token = line.querySelector<HTMLElement>(`[data-key="${CSS.escape(phrase.key)}"]`)
+  if (!token) {
+    return
+  }
+  const lineRect = line.getBoundingClientRect()
+  const rect = token.getBoundingClientRect()
+  const center = rect.left - lineRect.left + rect.width / 2
+  tuneAnchor.value = Math.min(line.clientWidth - 18, Math.max(18, center))
+}
+
+function placePhrase(fromKey: string, insertAt: number) {
+  const keys = activePhrases.value.map((item) => item.key)
+  const from = keys.indexOf(fromKey)
+  if (from < 0) {
+    return
+  }
+  let to = insertAt
+  if (from < to) {
+    to -= 1
+  }
+  to = Math.max(0, Math.min(keys.length - 1, to))
+  if (to === from) {
+    return
+  }
+  const next = [...keys]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  const nextOrders = { ...phraseOrders.value, [drawerKind.value]: next }
+  if (drawerKind.value !== 'all') {
+    delete nextOrders.all
+  }
+  phraseOrders.value = nextOrders
+}
+
+function flipChildren(container: HTMLElement | null) {
+  if (!container) {
+    return () => {}
+  }
+  const before = new Map(
+    [...container.querySelectorAll<HTMLElement>('[data-key]')].map((node) => [
+      node.dataset.key,
+      node.getBoundingClientRect(),
+    ]),
+  )
+  return () => {
+    void nextTick(() => {
+      for (const node of container.querySelectorAll<HTMLElement>('[data-key]')) {
+        const prev = before.get(node.dataset.key)
+        if (!prev) {
+          continue
+        }
+        const next = node.getBoundingClientRect()
+        const dx = prev.left - next.left
+        const dy = prev.top - next.top
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
+          continue
+        }
+        node.style.transition = 'none'
+        node.style.transform = `translate(${dx}px, ${dy}px)`
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            node.style.transition = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)'
+            node.style.transform = ''
+            const clear = () => {
+              node.style.transition = ''
+              node.removeEventListener('transitionend', clear)
+            }
+            node.addEventListener('transitionend', clear)
+          })
+        })
+      }
+    })
+  }
+}
+
+function measureInsert(clientX: number, clientY: number) {
+  const line = tagLine.value
+  if (!line) {
+    return
+  }
+  const nodes = [...line.querySelectorAll<HTMLElement>('.tag-token')]
+  if (!nodes.length) {
+    return
+  }
+  const gaps: { index: number; x: number; y: number; h: number }[] = []
+  nodes.forEach((node, index) => {
+    const rect = node.getBoundingClientRect()
+    gaps.push({ index, x: rect.left, y: rect.top, h: rect.height })
+    if (index === nodes.length - 1) {
+      gaps.push({ index: index + 1, x: rect.right, y: rect.top, h: rect.height })
+    }
+  })
+  let best = gaps[0]
+  let bestScore = Number.POSITIVE_INFINITY
+  for (const gap of gaps) {
+    const score = Math.abs(gap.y + gap.h / 2 - clientY) * 3 + Math.abs(gap.x - clientX)
+    if (score < bestScore) {
+      best = gap
+      bestScore = score
+    }
+  }
+  const lineRect = line.getBoundingClientRect()
+  dragInsert.value = best.index
+  dragCaret.value = {
+    x: best.x - lineRect.left,
+    y: best.y - lineRect.top,
+    h: Math.min(best.h, 22),
+  }
+}
+
+function onPhrasePointerDown(event: PointerEvent, key: string) {
+  if (event.button !== 0) {
+    return
+  }
+  const startX = event.clientX
+  const startY = event.clientY
+  let dragging = false
+  const move = (ev: PointerEvent) => {
+    if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) {
+      return
+    }
+    dragging = true
+    dragKey.value = key
+    dragPoint.value = { x: ev.clientX, y: ev.clientY }
+    measureInsert(ev.clientX, ev.clientY)
+  }
+  const up = () => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    if (dragging && dragInsert.value >= 0) {
+      const playLine = flipChildren(tagLine.value)
+      const playPicks = flipChildren(pickStrip.value)
+      placePhrase(key, dragInsert.value)
+      playLine()
+      playPicks()
+      selectedKey.value = key
+      void nextTick(syncTuneAnchor)
+    } else if (!dragging) {
+      selectedKey.value = selectedKey.value === key ? '' : key
+      void nextTick(syncTuneAnchor)
+    }
+    dragKey.value = ''
+    dragCaret.value = null
+    dragInsert.value = -1
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+}
+
+function onPhraseBoxPointerDown(event: PointerEvent) {
+  const target = event.target as HTMLElement
+  if (target.closest('.tag-token, .tune, .strip-arrow, button')) {
+    return
+  }
+  const figure = target.closest('figure')
+  const key = figure?.getAttribute('data-key')
+  if (key) {
+    selectedKey.value = selectedKey.value === key ? '' : key
+    void nextTick(syncTuneAnchor)
+    return
+  }
+  selectedKey.value = ''
+}
+
+function characterSelected(tag: string) {
+  return pickedCharacters.value.some((item) => item.tag === tag)
+}
+
+function chooseCharacter(character: PromptCharacter, event?: Event) {
+  if (characterSelected(character.tag)) {
+    pickedCharacters.value = pickedCharacters.value.filter((item) => item.tag !== character.tag)
+    releaseBadge()
+    return
+  }
+  pickedCharacters.value = [...pickedCharacters.value, {
+    tag: character.tag,
+    name: character.name,
+    weight: 1,
+    thumbnailUrl: character.thumbnailUrl,
+  }]
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+  rememberCopy({
+    id: `character:${character.tag}`,
+    name: character.name,
+    tags: [character.tag.replaceAll('_', ' ')],
+    thumb: character.thumbnailUrl,
+    kind: 'characters',
+  })
 }
 
 const IDENTITY_TAGS = new Set([
@@ -544,6 +1839,7 @@ function tagKind(tag: string, character: PromptCharacter) {
 const copiedKey = ref('')
 const previewCharacter = ref<PromptCharacter | null>(null)
 const previewArtist = ref<PromptArtist | null>(null)
+const previewLens = ref<LensTag | null>(null)
 let copyTimer = 0
 
 async function writeClipboard(text: string) {
@@ -565,6 +1861,198 @@ async function writeClipboard(text: string) {
   }
 }
 
+function isReusableCopy(item: PromptBundle) {
+  return !item.id.startsWith('prompt:')
+}
+
+function readRecentCopies(): PromptBundle[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_COPY_KEY) || '[]') as PromptBundle[]
+    if (!Array.isArray(raw)) {
+      return []
+    }
+    const reusable = raw.filter((item) => item?.id && item.name && Array.isArray(item.tags) && isReusableCopy(item))
+    if (reusable.length !== raw.length) {
+      localStorage.setItem(RECENT_COPY_KEY, JSON.stringify(reusable.slice(0, 24)))
+    }
+    return reusable
+  } catch {
+    return []
+  }
+}
+
+function splitPromptTags(text: string) {
+  return text.split(/[,，]/).map((part) => part.trim()).filter(Boolean)
+}
+
+function persistRecentCopies() {
+  localStorage.setItem(RECENT_COPY_KEY, JSON.stringify(recentCopies.value.slice(0, 24)))
+}
+
+function rememberCopy(entry: PromptBundle) {
+  recentCopies.value = [entry, ...recentCopies.value.filter((item) => item.id !== entry.id && isReusableCopy(item))].slice(0, 24)
+  persistRecentCopies()
+}
+
+function phraseCountLabel(count: number) {
+  return count > 1 ? `合併 ${count} 項` : '1 項'
+}
+
+function onStripWheel(event: WheelEvent) {
+  const el = event.currentTarget as HTMLElement
+  el.scrollLeft += event.deltaY + event.deltaX
+  hidePickPreview()
+  syncStrips()
+}
+
+function onPickScroll() {
+  hidePickPreview()
+  syncStrips()
+}
+
+function stripEnds(el: HTMLElement | null) {
+  if (!el) {
+    return { left: false, right: false }
+  }
+  const max = el.scrollWidth - el.clientWidth
+  return { left: el.scrollLeft > 2, right: max - el.scrollLeft > 2 }
+}
+
+function syncStrips() {
+  const kind = stripEnds(kindStrip.value)
+  const pick = stripEnds(pickStrip.value)
+  stripEdges.value = {
+    kindLeft: kind.left,
+    kindRight: kind.right,
+    pickLeft: pick.left,
+    pickRight: pick.right,
+  }
+}
+
+function nudgeStrip(el: HTMLElement | null, direction: number) {
+  el?.scrollBy({ left: direction * 148, behavior: 'smooth' })
+}
+
+function addBundle(item: PromptBundle, event?: Event) {
+  if (!pickedBundles.value.some((bundle) => bundle.id === item.id)) {
+    pickedBundles.value = [...pickedBundles.value, item]
+    drawerKind.value = 'all'
+    flyToPrompt(event)
+  }
+}
+
+async function loadSavedArtists() {
+  if (!token.value) {
+    savedArtists.value = []
+    return
+  }
+  try {
+    const page = await listArtists({ page: 1, size: 48, saved: true, token: token.value })
+    savedArtists.value = page.content
+  } catch {
+    savedArtists.value = []
+  }
+}
+
+function showPickPreview(event: MouseEvent, thumb: string | null) {
+  if (dragKey.value || !hasThumbnail(thumb)) {
+    pickPreview.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const height = 220 * (445 / 297)
+  const half = height / 2
+  const centered = rect.top + rect.height / 2
+  pickPreview.value = {
+    src: thumbSrc(thumb),
+    top: Math.min(window.innerHeight - 12 - half, Math.max(12 + half, centered)),
+    right: window.innerWidth - rect.left + 14,
+  }
+}
+
+function hidePickPreview() {
+  pickPreview.value = null
+}
+
+async function removeMaterial(id: string) {
+  if (id.startsWith('live:')) {
+    const key = id.slice('live:'.length)
+    removeDrawerItem(key)
+    recentCopies.value = recentCopies.value.filter(
+      (item) => item.id !== key && item.id !== `${key}:trigger` && item.id !== `${key}:all`,
+    )
+    persistRecentCopies()
+    return
+  }
+  if (id.startsWith('fav-artist:')) {
+    const tag = id.slice('fav-artist:'.length)
+    if (!token.value) {
+      openLogin()
+      return
+    }
+    try {
+      rememberMark(await toggleArtistFavorite(token.value, tag))
+      savedArtists.value = savedArtists.value.filter((item) => item.tag !== tag)
+      await loadLibrary()
+      if (artistChip.value === 'fav') {
+        void reload()
+      }
+    } catch {
+      error.value = '無法移除收藏'
+    }
+    return
+  }
+  if (id.startsWith('fav-character:')) {
+    const tag = id.slice('fav-character:'.length)
+    const character = favoriteCharacters.value.find((item) => item.tag === tag)
+    if (character) {
+      toggleCharacterFavorite(character)
+    }
+    return
+  }
+  if (id.startsWith('fav-lens:')) {
+    const tagEn = id.slice('fav-lens:'.length)
+    const tag = favoriteLenses.value.find((item) => item.tagEn === tagEn)
+    if (tag) {
+      toggleLensFavorite(tag)
+    }
+    return
+  }
+  recentCopies.value = recentCopies.value.filter((item) => item.id !== id && isReusableCopy(item))
+  persistRecentCopies()
+}
+
+function useMaterial(id: string, event?: Event) {
+  if (id.startsWith('live:')) {
+    selectedKey.value = id.slice('live:'.length)
+    return
+  }
+  if (id.startsWith('fav-artist:')) {
+    const artist = savedArtists.value.find((item) => `fav-artist:${item.tag}` === id)
+    if (artist && !artistSelected(artist.tag)) {
+      toggleArtist(artist, event)
+    }
+    return
+  }
+  if (id.startsWith('fav-character:')) {
+    const character = favoriteCharacters.value.find((item) => `fav-character:${item.tag}` === id)
+    if (character && !characterSelected(character.tag)) {
+      chooseCharacter(character, event)
+    }
+    return
+  }
+  if (id.startsWith('fav-lens:')) {
+    const tag = favoriteLenses.value.find((item) => `fav-lens:${item.tagEn}` === id)
+    if (tag && !lensSelected(tag)) {
+      toggleLens(tag, event)
+    }
+    return
+  }
+  const recent = recentCopies.value.find((item) => item.id === id)
+  if (recent) {
+    addBundle(recent, event)
+  }
+}
 function hasThumbnail(url: string | null | undefined) {
   if (!url || !url.trim()) {
     return false
@@ -583,6 +2071,13 @@ function artistPromptText(artist: PromptArtist) {
 async function copyArtistPrompt(artist: PromptArtist) {
   try {
     await writeClipboard(artistPromptText(artist))
+    rememberCopy({
+      id: `artist:${artist.tag}`,
+      name: artist.name,
+      tags: [artistPromptText(artist)],
+      thumb: artist.thumbnailUrl,
+      kind: 'artists',
+    })
     copiedKey.value = `${artist.tag}:artist`
   } catch {
     copiedKey.value = `${artist.tag}:artist-fail`
@@ -595,7 +2090,39 @@ async function copyArtistPrompt(artist: PromptArtist) {
 
 function openArtistPreview(artist: PromptArtist) {
   previewCharacter.value = null
+  previewLens.value = null
   previewArtist.value = artist
+}
+
+function lensPromptText(tag: LensTag) {
+  return tag.tagEn.replaceAll('_', ' ')
+}
+
+async function copyLensPrompt(tag: LensTag) {
+  const key = `${tag.group}:${tag.tagEn}`
+  try {
+    await writeClipboard(lensPromptText(tag))
+    rememberCopy({
+      id: `modifier:${tag.tagEn}`,
+      name: lensPromptText(tag),
+      tags: [tag.tagEn],
+      thumb: tag.previewUrl,
+      kind: 'camera',
+    })
+    copiedKey.value = `${key}:lens`
+  } catch {
+    copiedKey.value = `${key}:lens-fail`
+  }
+  window.clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => {
+    copiedKey.value = ''
+  }, 1400)
+}
+
+function openLensPreview(tag: LensTag) {
+  previewCharacter.value = null
+  previewArtist.value = null
+  previewLens.value = tag
 }
 
 async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | 'all') {
@@ -603,6 +2130,13 @@ async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | '
   const text = mode === 'trigger' ? trigger : [trigger, ...(character.tags ?? [])].filter(Boolean).join(', ')
   try {
     await writeClipboard(text)
+    rememberCopy({
+      id: `character:${character.tag}:${mode}`,
+      name: character.name,
+      tags: splitPromptTags(text),
+      thumb: character.thumbnailUrl,
+      kind: 'characters',
+    })
     copiedKey.value = `${character.tag}:${mode}`
   } catch {
     copiedKey.value = `${character.tag}:${mode}-fail`
@@ -613,19 +2147,186 @@ async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | '
   }, 1400)
 }
 
-function toggleModifier(tag: ModifierTag) {
+function lensSelected(tag: LensTag) {
+  return pickedModifiers.value.some((item) => item.category === 'camera' && item.tagEn === tag.tagEn)
+}
+
+function toggleLens(tag: LensTag, event?: Event) {
+  if (lensSelected(tag)) {
+    pickedModifiers.value = pickedModifiers.value.filter(
+      (item) => !(item.category === 'camera' && item.tagEn === tag.tagEn),
+    )
+    releaseBadge()
+    return
+  }
+  pickedModifiers.value = [
+    ...pickedModifiers.value,
+    {
+      category: 'camera',
+      tagEn: tag.tagEn,
+      labelZh: tag.labelZh,
+      weight: 1,
+      thumbnailUrl: tag.previewUrl,
+    },
+  ]
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+  rememberCopy({
+    id: `modifier:${tag.tagEn}`,
+    name: tag.tagEn.replaceAll('_', ' '),
+    tags: [tag.tagEn],
+    thumb: tag.previewUrl,
+    kind: 'camera',
+  })
+}
+
+function styleSelected(tag: LensTag) {
+  return pickedModifiers.value.some((item) => item.category === 'style' && item.tagEn === tag.tagEn)
+}
+
+function toggleStyle(tag: LensTag, event?: Event) {
+  if (styleSelected(tag)) {
+    pickedModifiers.value = pickedModifiers.value.filter(
+      (item) => !(item.category === 'style' && item.tagEn === tag.tagEn),
+    )
+    releaseBadge()
+    return
+  }
+  pickedModifiers.value = [
+    ...pickedModifiers.value,
+    {
+      category: 'style',
+      tagEn: tag.tagEn,
+      labelZh: tag.labelZh,
+      weight: 1,
+      thumbnailUrl: tag.previewUrl,
+    },
+  ]
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+  rememberCopy({
+    id: `modifier:${tag.tagEn}`,
+    name: tag.tagEn.replaceAll('_', ' '),
+    tags: [tag.tagEn],
+    thumb: tag.previewUrl,
+    kind: 'style',
+  })
+}
+
+async function copyStylePrompt(tag: LensTag) {
+  const key = `${tag.group}:${tag.tagEn}`
+  try {
+    await writeClipboard(lensPromptText(tag))
+    rememberCopy({
+      id: `modifier:${tag.tagEn}`,
+      name: lensPromptText(tag),
+      tags: [tag.tagEn],
+      thumb: tag.previewUrl,
+      kind: 'style',
+    })
+    copiedKey.value = `${key}:style`
+  } catch {
+    copiedKey.value = `${key}:style-fail`
+  }
+  window.clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => {
+    copiedKey.value = ''
+  }, 1400)
+}
+
+function requestStyleProtectChange() {
+  if (styleProtect.value) {
+    styleConsentOpen.value = true
+    return
+  }
+  styleProtect.value = true
+  localStorage.setItem('genart.prompt.styleProtect', 'on')
+  page.value = 1
+  void reload()
+}
+
+function agreeStyleReveal() {
+  styleProtect.value = false
+  styleConsentOpen.value = false
+  localStorage.setItem('genart.prompt.styleProtect', 'off')
+  page.value = 1
+  void reload()
+}
+
+function requestLensProtectChange() {
+  if (lensProtect.value) {
+    lensConsentOpen.value = true
+    return
+  }
+  lensProtect.value = true
+  localStorage.setItem('genart.prompt.lensProtect', 'on')
+  page.value = 1
+  void reload()
+}
+
+function agreeLensReveal() {
+  lensProtect.value = false
+  lensConsentOpen.value = false
+  localStorage.setItem('genart.prompt.lensProtect', 'off')
+  page.value = 1
+  void reload()
+}
+
+function toggleModifier(tag: ModifierTag, event?: Event) {
   if (modifierSelected(tag)) {
     pickedModifiers.value = pickedModifiers.value.filter(
       (item) => !(item.category === tag.category && item.tagEn === tag.tagEn),
     )
+    releaseBadge()
     return
   }
-  const weight = tag.defaultWeight == null ? 1 : Number(tag.defaultWeight)
   pickedModifiers.value = [
     ...pickedModifiers.value,
-    { category: tag.category, tagEn: tag.tagEn, labelZh: tag.labelZh, weight },
+    { category: tag.category, tagEn: tag.tagEn, labelZh: tag.labelZh, weight: 1 },
   ]
-  openDrawer()
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+  rememberCopy({
+    id: `modifier:${tag.tagEn}`,
+    name: tag.labelZh || tag.tagEn,
+    tags: [tag.tagEn],
+    thumb: null,
+    kind: tag.category as DrawerKind,
+  })
+}
+
+function removeDrawerItem(key: string) {
+  if (selectedKey.value === key) {
+    selectedKey.value = ''
+  }
+  if (key.startsWith('bundle:')) {
+    const id = key.slice('bundle:'.length)
+    pickedBundles.value = pickedBundles.value.filter((item) => item.id !== id)
+    releaseBadge()
+    return
+  }
+  if (key.startsWith('artist:')) {
+    const tag = key.slice('artist:'.length)
+    pickedArtists.value = pickedArtists.value.filter((item) => item.tag !== tag)
+    releaseBadge()
+    return
+  }
+  if (key.startsWith('character:')) {
+    const tag = key.slice('character:'.length)
+    pickedCharacters.value = pickedCharacters.value.filter((item) => item.tag !== tag)
+    releaseBadge()
+    return
+  }
+  if (key.startsWith('modifier:')) {
+    const tagEn = key.slice('modifier:'.length)
+    pickedModifiers.value = pickedModifiers.value.filter((item) => {
+      if (item.tagEn !== tagEn) {
+        return true
+      }
+      return drawerKind.value !== 'all' && item.category !== drawerKind.value
+    })
+    releaseBadge()
+  }
 }
 
 function nudgeModifier(tagEn: string, category: string, direction: number) {
@@ -639,7 +2340,7 @@ function nudgeModifier(tagEn: string, category: string, direction: number) {
 }
 
 function selectChip(id: string) {
-  if ((id === 'fav' || id.startsWith('cat:')) && !isLoggedIn.value) {
+  if ((id === 'fav' || id === 'tested' || id.startsWith('cat:')) && !isLoggedIn.value) {
     openLogin()
     return
   }
@@ -652,7 +2353,11 @@ function selectChip(id: string) {
     seriesFilter.value = id
   }
   page.value = 1
-  void reload()
+  // Lens and style catalogues are already loaded in full. Filter them locally so
+  // changing a subgroup cannot refetch or overwrite the fixed "全部" total.
+  if (section.value !== 'camera' && section.value !== 'style') {
+    void reload()
+  }
 }
 
 function selectedOf(groupId: string) {
@@ -772,6 +2477,10 @@ function applyServerPage(result: { content: PromptArtist[] | PromptCharacter[]; 
 
 async function reload() {
   error.value = ''
+  if (section.value === 'draw' || isCatalogType(section.value)) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     if (section.value === 'artists') {
@@ -785,6 +2494,9 @@ async function reload() {
           token: token.value ?? undefined,
           categoryId,
           saved: chip === 'fav',
+          tested: chip === 'tested',
+          sort: artistSort.value,
+          seed: artistSeed.value,
         }),
         'artists',
       )
@@ -800,13 +2512,32 @@ async function reload() {
           series: selectedOf('copyright'),
           hairColors: selectedOf('hair_color'),
           eyeColors: selectedOf('eye_color'),
+          categoryId: characterGroupId.value ? Number(characterGroupId.value) : undefined,
+          token: token.value ?? undefined,
           page: page.value,
           size: pageSize.value,
         }),
         'characters',
       )
+      if (token.value) {
+        await refreshCharacterMarks()
+      } else {
+        characterMarks.value = {}
+      }
     } else if (section.value === 'modifiers') {
       modifierGroups.value = await listModifiers()
+    } else if (section.value === 'camera') {
+      const catalogue = await listLens(!lensProtect.value)
+      lensGroups.value = catalogue.groups
+      lensHiddenCount.value = catalogue.hiddenCount
+      lensCatalogTotal.value = catalogue.totalCount
+        ?? catalogue.groups.reduce((total, group) => total + group.tags.length, 0) + catalogue.hiddenCount
+    } else if (section.value === 'style') {
+      const catalogue = await listStyles(!styleProtect.value)
+      styleGroups.value = catalogue.groups
+      styleHiddenCount.value = catalogue.hiddenCount
+      styleCatalogTotal.value = catalogue.totalCount
+        ?? catalogue.groups.reduce((total, group) => total + group.tags.length, 0) + catalogue.hiddenCount
     } else if (token.value) {
       presets.value = await listPresets(token.value)
     } else {
@@ -825,6 +2556,62 @@ function resetToFirstPage() {
   void reload()
 }
 
+const postsOrder = ref<Extract<ArtistSort, 'posts-max' | 'posts-min'>>('posts-max')
+const nameOrder = ref<Extract<ArtistSort, 'name-az' | 'name-za'>>('name-az')
+
+const artistSortMode = computed<'posts' | 'name' | 'random'>(() => {
+  if (artistSort.value.startsWith('posts')) {
+    return 'posts'
+  }
+  if (artistSort.value.startsWith('name')) {
+    return 'name'
+  }
+  return 'random'
+})
+
+const artistSortOptions = computed(() => {
+  if (artistSortMode.value === 'posts') {
+    return [
+      { id: 'posts-max' as const, label: 'MAX' },
+      { id: 'posts-min' as const, label: 'MIN' },
+    ]
+  }
+  if (artistSortMode.value === 'name') {
+    return [
+      { id: 'name-az' as const, label: 'A-Z' },
+      { id: 'name-za' as const, label: 'Z-A' },
+    ]
+  }
+  return []
+})
+
+function setArtistSort(next: ArtistSort) {
+  if (next === 'posts-max' || next === 'posts-min') {
+    postsOrder.value = next
+  } else if (next === 'name-az' || next === 'name-za') {
+    nameOrder.value = next
+  }
+  if (next === 'random') {
+    artistSeed.value = Math.floor(Math.random() * 2147483646) + 1
+  } else if (artistSort.value === next) {
+    return
+  }
+  artistSort.value = next
+  resetToFirstPage()
+}
+
+function setArtistSortMode(mode: 'posts' | 'name' | 'random') {
+  if (mode === 'posts') {
+    setArtistSort(postsOrder.value)
+    return
+  }
+  if (mode === 'name') {
+    setArtistSort(nameOrder.value)
+    return
+  }
+  setArtistSort('random')
+}
+
 function setPageSize(next: (typeof pageSizes)[number]) {
   if (pageSize.value === next) {
     return
@@ -836,6 +2623,12 @@ function setPageSize(next: (typeof pageSizes)[number]) {
 function resetPageScroll() {
   pageTop.value?.scrollTo({ top: 0 })
   document.querySelector('.app-shell')?.scrollTo({ top: 0 })
+}
+
+function scrollToTop() {
+  pageTop.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  document.querySelector('.app-shell')?.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function goToPage(next: number) {
@@ -854,16 +2647,84 @@ function goToPage(next: number) {
   resetPageScroll()
 }
 
+const promptCopied = ref(false)
+const copySlip = ref<{ ok: boolean; text: string; count: number; expanded: boolean } | null>(null)
+const copySlipStamp = ref(0)
+let promptCopyTimer = 0
+let slipTimer = 0
+let slipHideAt = 0
+let slipPaused = false
+
+function armCopySlip(ms: number) {
+  window.clearTimeout(slipTimer)
+  slipHideAt = performance.now() + ms
+  if (slipPaused) {
+    return
+  }
+  slipTimer = window.setTimeout(() => {
+    copySlip.value = null
+  }, ms)
+}
+
+function showCopySlip(ok: boolean, text: string) {
+  copySlipStamp.value += 1
+  copySlip.value = {
+    ok,
+    text,
+    count: Array.from(text).length,
+    expanded: false,
+  }
+  armCopySlip(3500)
+}
+
+function pauseCopySlip() {
+  if (!copySlip.value || slipPaused) {
+    return
+  }
+  slipPaused = true
+  window.clearTimeout(slipTimer)
+}
+
+function resumeCopySlip() {
+  if (!copySlip.value || !slipPaused) {
+    return
+  }
+  slipPaused = false
+  armCopySlip(Math.max(0, slipHideAt - performance.now()))
+}
+
+function toggleCopySlip() {
+  if (!copySlip.value?.ok) {
+    return
+  }
+  copySlip.value = { ...copySlip.value, expanded: !copySlip.value.expanded }
+}
+
+function viewSavedCopies() {
+  drawerOpen.value = true
+  materialTab.value = 'saved'
+}
+
 async function copyPrompt() {
   if (!promptText.value) {
     error.value = '尚未加入任何標籤'
     return
   }
-  await navigator.clipboard.writeText(promptText.value)
-  status.value = '已複製完整 Prompt'
+  try {
+    await navigator.clipboard.writeText(promptText.value)
+  } catch {
+    showCopySlip(false, '')
+    return
+  }
+  promptCopied.value = true
+  window.clearTimeout(promptCopyTimer)
+  promptCopyTimer = window.setTimeout(() => {
+    promptCopied.value = false
+  }, 2000)
+  showCopySlip(true, promptText.value)
 }
 
-function applyPreset(preset: PromptPreset) {
+function applyPreset(preset: PromptPreset, event?: Event) {
   const raw = preset.artistTagsJson
   if (Array.isArray(raw)) {
     pickedArtists.value = raw
@@ -875,22 +2736,18 @@ function applyPreset(preset: PromptPreset) {
         if (!row.tag) {
           return null
         }
-        return { tag: row.tag, name: row.tag, weight: Number(row.weight ?? 1) }
+        return { tag: row.tag, name: row.tag, weight: Number(row.weight ?? 1), thumbnailUrl: null }
       })
       .filter((item): item is PickedArtist => item !== null)
   }
-  pickedCharacter.value = preset.characterTag
-    ? {
+  pickedCharacters.value = preset.characterTag
+    ? [{
         name: preset.characterTag,
         tag: preset.characterTag,
-        seriesName: preset.seriesName ?? '',
-        seriesTag: '',
-        thumbnailUrl: '',
-        trigger: preset.characterTag,
-        tags: [],
-        count: null,
-      }
-    : null
+        weight: 1,
+        thumbnailUrl: null,
+      }]
+    : []
   const next: PickedModifier[] = []
   const pushList = (rawTags: string | null, category: string) => {
     if (!rawTags) {
@@ -914,8 +2771,80 @@ function applyPreset(preset: PromptPreset) {
   pushList(preset.poseExpressionTags, 'pose')
   pushList(preset.extraTags, 'background')
   pickedModifiers.value = next
-  openDrawer()
+  drawerKind.value = 'all'
+  flyToPrompt(event)
   status.value = `已載入「${preset.presetName}」`
+}
+
+function toggleCatalogTag(tag: LensTag, event?: Event) {
+  if (!catalogSection.value) {
+    return
+  }
+  const category = CATALOG_DRAWER[catalogSection.value]
+  if (pickedModifiers.value.some((item) => item.category === category && item.tagEn === tag.tagEn)) {
+    pickedModifiers.value = pickedModifiers.value.filter(
+      (item) => !(item.category === category && item.tagEn === tag.tagEn),
+    )
+    releaseBadge()
+    return
+  }
+  pickedModifiers.value = [
+    ...pickedModifiers.value,
+    {
+      category,
+      tagEn: tag.tagEn,
+      labelZh: tag.labelZh,
+      weight: 1,
+      thumbnailUrl: tag.previewUrl,
+    },
+  ]
+  drawerKind.value = 'all'
+  flyToPrompt(event)
+}
+
+function applyDrawToBasket(payload: { characterTags: string; slots: DrawSlot[] }) {
+  const identity = IDENTITY_TAGS
+  for (const piece of payload.characterTags.split(',')) {
+    const raw = piece.trim()
+    if (!raw) {
+      continue
+    }
+    const tag = raw.replaceAll(' ', '_')
+    const spaced = tag.replaceAll('_', ' ')
+    if (identity.has(tag) || identity.has(spaced)) {
+      if (!pickedModifiers.value.some((item) => item.category === 'composition' && item.tagEn === tag)) {
+        pickedModifiers.value = [
+          ...pickedModifiers.value,
+          { category: 'composition', tagEn: tag, labelZh: spaced, weight: 1 },
+        ]
+      }
+      continue
+    }
+    if (!pickedCharacters.value.some((item) => item.tag === tag)) {
+      pickedCharacters.value = [
+        ...pickedCharacters.value,
+        { tag, name: spaced, weight: 1, thumbnailUrl: null },
+      ]
+    }
+  }
+  for (const slot of payload.slots) {
+    const category = DRAW_SLOT_CATEGORY[slot.coreSlot] ?? 'composition'
+    if (pickedModifiers.value.some((item) => item.category === category && item.tagEn === slot.tagEn)) {
+      continue
+    }
+    pickedModifiers.value = [
+      ...pickedModifiers.value,
+      {
+        category,
+        tagEn: slot.tagEn,
+        labelZh: slot.labelZh,
+        weight: 1,
+      },
+    ]
+  }
+  drawerKind.value = 'all'
+  drawerOpen.value = true
+  status.value = '已送入右側 Prompt 籃'
 }
 
 function saveStep() {
@@ -925,24 +2854,49 @@ function saveStep() {
   settingsOpen.value = false
 }
 
+function scrollChips(event: WheelEvent) {
+  const element = event.currentTarget as HTMLElement
+  const maxScroll = element.scrollWidth - element.clientWidth
+  if (maxScroll <= 0) return
+
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (!delta) return
+
+  event.preventDefault()
+  element.scrollLeft += delta
+}
+
 </script>
 
 <template>
-  <div class="bench">
+  <div class="bench" :class="{ 'drawer-open': drawerOpen }">
+    <div class="bench-main">
     <header class="mast">
       <div class="nav-row">
         <RouterLink class="mark" to="/" aria-label="回館廳">
           <img :src="markCrest" alt="">
         </RouterLink>
-        <RouterLink class="to-analyze" to="/analyze">圖片解析</RouterLink>
-        <div class="chips" role="tablist" aria-label="提示詞分區">
-          <button type="button" :class="{ on: section === 'artists' }" @click="section = 'artists'">畫師</button>
-          <button type="button" :class="{ on: section === 'characters' }" @click="section = 'characters'">角色</button>
-          <button type="button" :class="{ on: section === 'modifiers' }" @click="section = 'modifiers'">輔助</button>
-          <button type="button" :class="{ on: section === 'presets' }" @click="section = 'presets'">模板</button>
+        <div class="nav-stack">
+          <div class="nav-actions">
+            <RouterLink class="to-analyze" to="/analyze">Analyze</RouterLink>
+            <button class="to-analyze" type="button" :class="{ on: section === 'draw' }" @click="section = 'draw'">構圖抽卡機</button>
+          </div>
+          <div class="chips category-chips" role="tablist" aria-label="分類瀏覽" @wheel="scrollChips">
+            <button class="primary-chip" type="button" :class="{ on: section === 'artists' }" @click="section = 'artists'">Artists</button>
+            <button class="primary-chip" type="button" :class="{ on: section === 'characters' }" @click="section = 'characters'">Characters</button>
+            <button
+              v-for="type in CATALOG_TYPES"
+              :key="type"
+              type="button"
+              class="catalog-chip"
+              :class="{ on: section === type }"
+              @click="section = type"
+            >
+              {{ CATALOG_LABEL[type] }}
+            </button>
+          </div>
         </div>
         <div class="nav-tools">
-          <button type="button" class="gear" aria-label="設定" @click="settingsOpen = !settingsOpen">設</button>
           <div class="account">
             <button
               v-if="isLoggedIn"
@@ -961,7 +2915,19 @@ function saveStep() {
           </div>
         </div>
       </div>
-      <form class="search" role="search" @submit.prevent="resetToFirstPage">
+      <form v-if="section !== 'draw' && !catalogSection" class="search" role="search" @submit.prevent="resetToFirstPage">
+        <button
+          type="button"
+          class="rail-toggle"
+          :aria-expanded="railOpen"
+          aria-controls="library-rail"
+          :aria-label="railOpen ? '收合側欄' : '展開側欄'"
+          @click="railOpen = !railOpen"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
         <input v-model="query" type="search" placeholder="搜尋畫師 tag、角色名、作品名" />
         <button type="button" aria-label="篩選" @click="filterOpen = !filterOpen">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -972,6 +2938,9 @@ function saveStep() {
           <p>篩選</p>
           <button type="button" @click="selectChip(''); filterOpen = false">全部</button>
           <button v-if="section === 'artists' && isLoggedIn" type="button" @click="selectChip('fav'); filterOpen = false">我的收藏</button>
+          <button v-if="section === 'artists'" type="button" @click="selectChip('tested'); filterOpen = false">
+            {{ testedCount ? `已測試過 (${testedCount})` : '已測試過' }}
+          </button>
           <button
             v-for="category in section === 'artists' && isLoggedIn ? artistCategories : []"
             :key="category.id"
@@ -984,8 +2953,8 @@ function saveStep() {
       </form>
     </header>
 
-    <div class="workspace">
-    <aside class="rail" aria-label="篩選">
+    <div class="workspace" :class="{ 'rail-closed': !railOpen && !catalogSection && section !== 'draw', solo: section === 'draw' || !!catalogSection }">
+    <aside v-if="section !== 'draw' && !catalogSection" id="library-rail" class="rail" aria-label="篩選" :inert="!railOpen">
       <div v-if="section === 'characters'" class="rail-filters">
         <section v-for="group in facetGroups" :key="group.id" class="facet">
           <button type="button" class="facet-head" @click="toggleFacetGroup(group.id)">
@@ -1021,6 +2990,124 @@ function saveStep() {
             </div>
           </div>
         </section>
+        <section class="facet">
+          <button type="button" class="facet-head" @click="toggleFacetGroup('groups')">
+            <span>Groups</span>
+            <span class="facet-meta">
+              <span v-if="characterGroupId" class="facet-badge">1</span>
+              <span>{{ openFacets.groups ? '▴' : '▾' }}</span>
+            </span>
+          </button>
+          <div v-show="openFacets.groups" class="facet-body">
+            <div class="facet-list">
+              <button type="button" class="facet-option" :class="{ on: !characterGroupId }" @click="setCharacterGroup('')">
+                <span class="facet-name">All</span>
+              </button>
+              <button
+                v-for="category in characterCategories"
+                :key="category.id"
+                type="button"
+                class="facet-option"
+                :class="{ on: characterGroupId === String(category.id) }"
+                @click="setCharacterGroup(String(category.id))"
+              >
+                <i class="chip-dot" :style="{ background: category.color }"></i>
+                <span class="facet-name">{{ category.name }}</span>
+                <span class="facet-count">{{ category.artistCount }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div v-else-if="section === 'camera'" class="rail-filters">
+        <section class="facet">
+          <button type="button" class="facet-head" @click="artistFiltersOpen = !artistFiltersOpen">
+            <span>大分類</span>
+            <span>{{ artistFiltersOpen ? '▴' : '▾' }}</span>
+          </button>
+          <div v-show="artistFiltersOpen" class="facet-body">
+            <div class="facet-list">
+              <button
+                v-for="chip in chips"
+                :key="chip.id || 'all'"
+                type="button"
+                class="facet-option filter-option"
+                :class="{ on: chipActive(chip.id) }"
+                @click="selectChip(chip.id)"
+              >
+                <span class="facet-name" style="grid-column: 1 / 3">{{ chip.label }}</span>
+                <span v-if="chip.count" class="facet-count">{{ chip.count }}</span>
+              </button>
+              <button
+                type="button"
+                class="facet-option filter-option"
+                :class="{ on: lensProtect }"
+                @click="requestLensProtectChange"
+              >
+                <span class="facet-name" style="grid-column: 1 / 3">保護模式</span>
+                <span class="facet-count">{{ lensProtect ? '開' : '關' }}</span>
+              </button>
+            </div>
+            <p v-if="lensProtect && lensHiddenCount" class="lens-hidden">已隱藏 {{ lensHiddenCount }} 筆限制級</p>
+          </div>
+        </section>
+      </div>
+      <div v-else-if="section === 'style'" class="rail-filters">
+        <section class="facet">
+          <button type="button" class="facet-head" @click="artistFiltersOpen = !artistFiltersOpen">
+            <span>大分類</span>
+            <span>{{ artistFiltersOpen ? '▴' : '▾' }}</span>
+          </button>
+          <div v-show="artistFiltersOpen" class="facet-body">
+            <div class="facet-list">
+              <button
+                v-for="chip in chips"
+                :key="chip.id || 'all'"
+                type="button"
+                class="facet-option filter-option"
+                :class="{ on: chipActive(chip.id) }"
+                @click="selectChip(chip.id)"
+              >
+                <span class="facet-name" style="grid-column: 1 / 3">{{ chip.label }}</span>
+                <span v-if="chip.count" class="facet-count">{{ chip.count }}</span>
+              </button>
+              <button
+                type="button"
+                class="facet-option filter-option"
+                :class="{ on: styleProtect }"
+                @click="requestStyleProtectChange"
+              >
+                <span class="facet-name" style="grid-column: 1 / 3">保護模式</span>
+                <span class="facet-count">{{ styleProtect ? '開' : '關' }}</span>
+              </button>
+            </div>
+            <p v-if="styleProtect && styleHiddenCount" class="lens-hidden">已隱藏 {{ styleHiddenCount }} 筆限制級</p>
+          </div>
+        </section>
+      </div>
+      <div v-else-if="section === 'artists'" class="rail-filters">
+        <section class="facet">
+          <button type="button" class="facet-head" @click="artistFiltersOpen = !artistFiltersOpen">
+            <span>篩選</span>
+            <span>{{ artistFiltersOpen ? '▴' : '▾' }}</span>
+          </button>
+          <div v-show="artistFiltersOpen" class="facet-body">
+            <div class="facet-list">
+              <button
+                v-for="chip in chips"
+                :key="chip.id || 'all'"
+                type="button"
+                class="facet-option filter-option"
+                :class="{ on: chipActive(chip.id) }"
+                @click="selectChip(chip.id)"
+              >
+                <i v-if="chip.color" class="chip-dot" :style="{ background: chip.color }"></i>
+                <span class="facet-name" :style="chip.color ? undefined : { gridColumn: '1 / 3' }">{{ chip.label }}</span>
+                <span v-if="chip.count" class="facet-count">{{ chip.count }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
       <nav v-else aria-label="篩選">
         <button
@@ -1037,26 +3124,57 @@ function saveStep() {
     </aside>
 
     <div class="stage">
-      <div v-if="section === 'characters'" class="active-filters">
-        <strong>{{ totalElements.toLocaleString() }} characters</strong>
-        <div class="active-chips">
-          <button
-            v-for="chip in activeFacetChips"
-            :key="`${chip.groupId}:${chip.value}`"
-            type="button"
-            @click="removeFacet(chip.groupId, chip.value)"
-          >
-            {{ chip.kind }} {{ chip.label }} ✕
-          </button>
-        </div>
-        <button v-if="activeFacetChips.length" type="button" class="clear-all" @click="clearFacets">Clear all ✕</button>
+      <div v-if="(section === 'characters' || section === 'artists') && !catalogEmpty" class="active-filters">
+        <template v-if="section === 'artists'">
+          <div class="page-tools">
+            <button type="button" :class="{ on: artistSortMode === 'posts' }" @click="setArtistSortMode('posts')">POSTS</button>
+            <button type="button" :class="{ on: artistSortMode === 'name' }" @click="setArtistSortMode('name')">NAME</button>
+            <button type="button" :class="{ on: artistSortMode === 'random' }" @click="setArtistSortMode('random')">Random</button>
+          </div>
+          <div v-if="artistSortOptions.length" class="page-tools sort-options">
+            <button
+              v-for="option in artistSortOptions"
+              :key="option.id"
+              type="button"
+              :class="{ on: artistSort === option.id }"
+              @click="setArtistSort(option.id)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </template>
+        <template v-if="section === 'characters'">
+          <div class="active-chips">
+            <button
+              v-for="chip in activeFacetChips"
+              :key="`${chip.groupId}:${chip.value}`"
+              type="button"
+              @click="removeFacet(chip.groupId, chip.value)"
+            >
+              {{ chip.kind }} {{ chip.label }} ✕
+            </button>
+          </div>
+          <button v-if="activeFacetChips.length" type="button" class="clear-all" @click="clearFacets">Clear all ✕</button>
+        </template>
+        <strong>{{ totalElements.toLocaleString() }} {{ section === 'artists' ? 'artists' : 'characters' }}</strong>
       </div>
 
       <p v-if="error" class="banner">{{ error }}</p>
       <p v-else-if="status" class="banner ok">{{ status }}</p>
 
       <main ref="pageTop" class="board">
-        <div class="pager-row">
+        <div v-if="section === 'draw'" class="draw-host">
+          <PromptDrawPanel :picked-characters="pickedCharacters" @apply="applyDrawToBasket" />
+        </div>
+        <div v-else-if="catalogSection" class="draw-host catalog-host">
+          <TagCategoryView
+            :category-type="catalogSection"
+            :selected-tag-ens="catalogSelectedTagEns"
+            @toggle="toggleCatalogTag"
+          />
+        </div>
+        <template v-else>
+        <div v-if="!catalogEmpty" class="pager-row">
           <div class="page-tools">
             <span>PER PAGE</span>
             <button
@@ -1080,7 +3198,8 @@ function saveStep() {
             @go="goToPage"
           />
         </div>
-        <p v-if="loading" class="empty">正在讀取圖庫…</p>
+        <p v-if="loading && section !== 'draw'" class="empty">正在讀取圖庫…</p>
+        <p v-else-if="catalogEmpty && (section === 'artists' || section === 'characters' || section === 'camera' || section === 'style')" class="empty solo">{{ emptyCatalogText }}</p>
 
         <div v-else-if="section === 'artists'" class="masonry">
           <article
@@ -1128,7 +3247,7 @@ function saveStep() {
                 </svg>
               </button>
               <div class="artist-actions">
-                <button type="button" @click.stop="toggleArtist(artist)">
+                <button type="button" @click.stop="toggleArtist(artist, $event)">
                   {{ artistSelected(artist.tag) ? '✓ 已加入' : '加入 Prompt' }}
                 </button>
                 <button type="button" @click.stop="copyArtistPrompt(artist)">
@@ -1143,8 +3262,6 @@ function saveStep() {
               </div>
             </div>
           </article>
-          <p v-if="artistChip === 'fav' && !artists.length" class="empty">還沒有收藏的畫師。在卡片上按 ♡ 就能加入這裡。</p>
-          <p v-else-if="artistChip.startsWith('cat:') && !artists.length" class="empty">這個群組還沒有繪師。點卡片上的圓點就能加入。</p>
         </div>
 
         <div v-else-if="section === 'characters'" class="masonry characters">
@@ -1152,7 +3269,7 @@ function saveStep() {
             v-for="character in characters"
             :key="character.tag"
             class="card"
-            :class="{ picked: pickedCharacter?.tag === character.tag, 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
+            :class="{ picked: characterSelected(character.tag), 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
           >
             <div class="frame">
               <LibraryThumb
@@ -1185,8 +3302,8 @@ function saveStep() {
                   >{{ item }}</span>
                 </div>
                 <div class="ov-actions">
-                  <button type="button" @click.stop="chooseCharacter(character)">
-                    {{ pickedCharacter?.tag === character.tag ? '✓ 已加入' : '加入 Prompt' }}
+                  <button type="button" @click.stop="chooseCharacter(character, $event)">
+                    {{ characterSelected(character.tag) ? '✓ 已加入' : '加入 Prompt' }}
                   </button>
                   <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
                     {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : 'Trigger' }}
@@ -1206,7 +3323,21 @@ function saveStep() {
               >
                 {{ isCharacterFavorite(character.tag) ? '♥' : '♡' }}
               </button>
-              <button class="ov-full edge" :class="{ solo: !isLoggedIn }" type="button" aria-label="原圖" @click.stop="previewArtist = null; previewCharacter = character">
+              <button
+                class="folder"
+                :class="{ solo: !isLoggedIn }"
+                type="button"
+                :aria-label="characterColor(character.tag) ? '已分類' : '加入群組'"
+                @click.stop="openCharacterFolder(character, $event)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    :fill="characterColor(character.tag) || '#fff'"
+                    d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"
+                  />
+                </svg>
+              </button>
+              <button class="ov-full edge" :class="{ lower: isLoggedIn }" type="button" aria-label="原圖" @click.stop="previewArtist = null; previewLens = null; previewCharacter = character">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                 </svg>
@@ -1228,13 +3359,137 @@ function saveStep() {
               :key="row.tag.id"
               type="button"
               :class="{ on: modifierSelected(row.tag) }"
-              @click="toggleModifier(row.tag)"
+              @click="toggleModifier(row.tag, $event)"
             >
               <strong>{{ row.tag.labelZh || row.tag.tagEn }}</strong>
               <span>{{ CATEGORY_LABEL[row.category] ?? row.category }} · {{ row.tag.tagEn }}</span>
             </button>
           </div>
           <p v-if="!pagedModifiers.length" class="empty">這個分類目前沒有輔助詞。</p>
+        </div>
+
+        <div v-else-if="section === 'style'" class="masonry">
+          <article
+            v-for="tag in pagedStyles"
+            :key="`${tag.group}:${tag.tagEn}`"
+            class="card"
+            :class="{ picked: styleSelected(tag), 'no-thumb': !hasThumbnail(tag.previewUrl) }"
+          >
+            <div class="frame">
+              <LibraryThumb
+                :src="hasThumbnail(tag.previewUrl) ? thumbSrc(tag.previewUrl) : ''"
+                :alt="tag.tagEn.replaceAll('_', ' ')"
+              >
+                <div class="placeholder">
+                  <strong>{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
+                  <span>{{ tag.labelZh }}</span>
+                </div>
+              </LibraryThumb>
+              <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openLensPreview(tag)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                </svg>
+              </button>
+              <button
+                class="love in-frame"
+                type="button"
+                :aria-pressed="styleFavorite(tag.tagEn)"
+                :aria-label="styleFavorite(tag.tagEn) ? '取消收藏' : '收藏'"
+                @click.stop="toggleStyleFavorite(tag)"
+              >
+                {{ styleFavorite(tag.tagEn) ? '♥' : '♡' }}
+              </button>
+              <button
+                class="folder"
+                type="button"
+                :aria-label="styleColor(tag.tagEn) ? '已分類' : '加入群組'"
+                @click.stop="openStyleFolder(tag, $event)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    :fill="styleColor(tag.tagEn) || '#fff'"
+                    d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"
+                  />
+                </svg>
+              </button>
+              <div class="artist-actions">
+                <button type="button" @click.stop="toggleStyle(tag, $event)">
+                  {{ styleSelected(tag) ? '✓ 已加入' : '加入 Prompt' }}
+                </button>
+                <button type="button" @click.stop="copyStylePrompt(tag)">
+                  {{ copiedKey === `${tag.group}:${tag.tagEn}:style` ? '已複製' : copiedKey === `${tag.group}:${tag.tagEn}:style-fail` ? '複製失敗' : (hasThumbnail(tag.previewUrl) ? '複製 Prompt' : '複製 Trigger') }}
+                </button>
+              </div>
+            </div>
+            <div class="meta">
+              <div>
+                <strong :title="tag.tagEn">{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
+                <span>{{ tag.labelZh }}</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div v-else-if="section === 'camera'" class="masonry">
+          <article
+            v-for="tag in pagedLens"
+            :key="`${tag.group}:${tag.tagEn}`"
+            class="card"
+            :class="{ picked: lensSelected(tag), 'no-thumb': !hasThumbnail(tag.previewUrl) }"
+          >
+            <div class="frame">
+              <LibraryThumb
+                :src="hasThumbnail(tag.previewUrl) ? thumbSrc(tag.previewUrl) : ''"
+                :alt="tag.tagEn.replaceAll('_', ' ')"
+              >
+                <div class="placeholder">
+                  <strong>{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
+                  <span>{{ tag.labelZh }}</span>
+                </div>
+              </LibraryThumb>
+              <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openLensPreview(tag)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                </svg>
+              </button>
+              <button
+                class="love in-frame"
+                type="button"
+                :aria-pressed="lensFavorite(tag.tagEn)"
+                :aria-label="lensFavorite(tag.tagEn) ? '取消收藏' : '收藏'"
+                @click.stop="toggleLensFavorite(tag)"
+              >
+                {{ lensFavorite(tag.tagEn) ? '♥' : '♡' }}
+              </button>
+              <button
+                class="folder"
+                type="button"
+                :aria-label="lensColor(tag.tagEn) ? '已分類' : '加入群組'"
+                @click.stop="openLensFolder(tag, $event)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    :fill="lensColor(tag.tagEn) || '#fff'"
+                    d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"
+                  />
+                </svg>
+              </button>
+              <div class="artist-actions">
+                <button type="button" @click.stop="toggleLens(tag, $event)">
+                  {{ lensSelected(tag) ? '✓ 已加入' : '加入 Prompt' }}
+                </button>
+                <button type="button" @click.stop="copyLensPrompt(tag)">
+                  {{ copiedKey === `${tag.group}:${tag.tagEn}:lens` ? '已複製' : copiedKey === `${tag.group}:${tag.tagEn}:lens-fail` ? '複製失敗' : (hasThumbnail(tag.previewUrl) ? '複製 Prompt' : '複製 Trigger') }}
+                </button>
+              </div>
+            </div>
+            <div class="meta">
+              <div>
+                <strong :title="tag.tagEn">{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
+                <span>{{ tag.labelZh }}</span>
+              </div>
+            </div>
+          </article>
         </div>
 
         <div v-else class="preset-list">
@@ -1244,10 +3499,10 @@ function saveStep() {
               <strong>{{ preset.presetName }}</strong>
               <span>{{ preset.characterTag || '未指定角色' }}</span>
             </div>
-            <button type="button" @click="applyPreset(preset)">載入</button>
+            <button type="button" @click="applyPreset(preset, $event)">載入</button>
           </article>
         </div>
-        <div v-if="!loading" class="pager-row">
+        <div v-if="!loading && !catalogEmpty" class="pager-row">
           <WorksPager
             :current-page="page"
             :total-pages="totalPages"
@@ -1259,27 +3514,51 @@ function saveStep() {
             @go="goToPage"
           />
         </div>
+        </template>
       </main>
     </div>
     </div>
 
-    <button v-if="!drawerOpen" class="fab" type="button" @click="drawerOpen = true">組裝 Prompt</button>
+    <div v-if="!drawerOpen" class="fab-stack">
+      <button class="fab-icon" type="button" aria-label="置頂" @click="scrollToTop">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 19V6M6 11l6-6 6 6" />
+        </svg>
+      </button>
+      <button class="fab-icon gold" type="button" :aria-label="shownCount ? `組裝 Prompt，${shownCount} 項` : '組裝 Prompt'" @click="drawerOpen = true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+        </svg>
+        <em v-if="shownCount" class="fab-badge" :class="{ bump: badgeBump }">{{ shownCount }}</em>
+      </button>
+    </div>
 
     <div v-if="menuTag" class="pop-backdrop" @click="menuTag = null">
       <div class="folder-pop" :style="{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }" @click.stop>
-        <p v-if="!artistCategories.length" class="pop-empty">還沒有群組</p>
         <button
-          v-for="category in artistCategories"
+          v-if="menuKind === 'artist'"
+          type="button"
+          :class="{ on: markOf(menuTag).tested }"
+          @click="onToggleTested"
+        >
+          <i class="tested-dot"></i>
+          <span>已測試過</span>
+          <em>{{ markOf(menuTag).tested ? '✓' : '' }}</em>
+        </button>
+        <p v-if="!menuCategories().length" class="pop-empty">還沒有群組</p>
+        <button
+          v-for="category in menuCategories()"
           :key="category.id"
           type="button"
-          :class="{ on: markOf(menuTag).categoryIds.includes(category.id) }"
-          @click="onToggleCategory(category.id)"
+          :class="{ on: menuCategoryOn(category.id) }"
+          @click="onMenuCategory(category.id)"
         >
           <i :style="{ background: category.color }"></i>
           <span>{{ category.name }}</span>
-          <em>{{ markOf(menuTag).categoryIds.includes(category.id) ? '✓' : '' }}</em>
+          <em>{{ menuCategoryOn(category.id) ? '✓' : '' }}</em>
         </button>
-        <button class="manage" type="button" @click="manageOpen = true; menuTag = null">+ Manage categories</button>
+        <button class="manage" type="button" @click="manageTarget = menuKind; manageOpen = true; menuTag = null">+ Manage categories</button>
       </div>
     </div>
 
@@ -1305,7 +3584,7 @@ function saveStep() {
           <button class="add" type="submit" :disabled="categoryBusy">新增群組</button>
         </form>
         <ul>
-          <li v-for="category in artistCategories" :key="category.id">
+          <li v-for="category in manageTarget === 'character' ? characterCategories : manageTarget === 'lens' ? lensCategories : manageTarget === 'style' ? styleCategories : artistCategories" :key="category.id">
             <input :value="category.name" maxlength="40" @change="renameCategory(category, ($event.target as HTMLInputElement).value)" />
             <div class="swatches">
               <button
@@ -1324,45 +3603,203 @@ function saveStep() {
         </ul>
       </section>
     </div>
-    <aside v-if="drawerOpen" class="drawer" aria-label="Prompt 組裝">
+    </div>
+    <aside class="drawer" :class="{ open: drawerOpen }" :inert="!drawerOpen" :aria-hidden="!drawerOpen" aria-label="Prompt 組裝">
+      <div class="drawer-pane">
       <header>
         <strong>Prompt</strong>
-        <button type="button" @click="drawerOpen = false">收合</button>
+        <div class="drawer-tools">
+          <button type="button" aria-label="Settings" @click="settingsOpen = !settingsOpen">Settings</button>
+          <button type="button" @click="drawerOpen = false">收合</button>
+        </div>
       </header>
-      <div class="stack">
-        <section>
-          <h3>畫師</h3>
-          <p v-if="!pickedArtists.length" class="muted">尚未加入</p>
-          <div v-for="artist in pickedArtists" :key="artist.tag" class="line">
-            <span>{{ weighted(artist.tag, artist.weight) }}</span>
-            <span class="nudge">
-              <button type="button" @click="nudgeArtist(artist.tag, -1)">−</button>
-              <button type="button" @click="nudgeArtist(artist.tag, 1)">+</button>
-            </span>
-          </div>
-        </section>
-        <section>
-          <h3>角色</h3>
-          <p class="muted">{{ pickedCharacter?.tag || '尚未加入' }}</p>
-        </section>
-        <section v-for="group in modifiersByCategory" :key="group.category">
-          <h3>{{ group.label }}</h3>
-          <div v-for="item in group.items" :key="item.tagEn" class="line">
-            <span>{{ item.labelZh }} · {{ weighted(item.tagEn, item.weight) }}</span>
-            <span class="nudge">
-              <button type="button" @click="nudgeModifier(item.tagEn, item.category, -1)">−</button>
-              <button type="button" @click="nudgeModifier(item.tagEn, item.category, 1)">+</button>
-            </span>
-          </div>
-        </section>
+      <div class="h-strip" @mouseenter="syncStrips">
+        <button v-show="stripEdges.kindLeft" type="button" class="strip-arrow prev" aria-label="向左" @click="nudgeStrip(kindStrip, -1)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6" /></svg>
+        </button>
+        <div ref="kindStrip" class="kind-tabs" role="tablist" aria-label="提示詞種類" @wheel.prevent="onStripWheel" @scroll="syncStrips">
+        <button
+          v-for="kind in promptKinds"
+          :key="kind.id"
+          type="button"
+          role="tab"
+          :class="{ on: drawerKind === kind.id }"
+          :aria-selected="drawerKind === kind.id"
+          @click="drawerKind = kind.id"
+        >
+          {{ kind.label }}
+          <em v-if="kind.count">{{ kind.count }}</em>
+        </button>
+        </div>
+        <button v-show="stripEdges.kindRight" type="button" class="strip-arrow next" aria-label="向右" @click="nudgeStrip(kindStrip, 1)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6" /></svg>
+        </button>
       </div>
-      <footer>
-        <textarea readonly :value="promptText" placeholder="正向 Prompt 會出現在這裡"></textarea>
-        <button class="copy" type="button" @click="copyPrompt">一鍵複製完整 Prompt</button>
+      <div class="phrase-box" :class="{ sorting: !!dragKey }" @pointerdown="onPhraseBoxPointerDown">
+        <p v-if="!activePhrases.length" class="phrase-empty">{{ phraseEmpty }}</p>
+        <template v-else>
+          <div class="h-strip" @mouseenter="syncStrips">
+            <button v-show="stripEdges.pickLeft" type="button" class="strip-arrow prev" aria-label="向左" @click="nudgeStrip(pickStrip, -1)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6" /></svg>
+            </button>
+            <div ref="pickStrip" class="pick-row" @wheel.prevent="onStripWheel" @scroll="onPickScroll">
+            <figure
+              v-for="item in activePhrases"
+              :key="item.key"
+              :data-key="item.key"
+              :class="{ selected: selectedKey === item.key, dragging: dragKey === item.key, muted: item.muted }"
+              @mouseenter="showPickPreview($event, item.thumb)"
+              @mouseleave="hidePickPreview"
+            >
+              <div class="pick-shot">
+                <img v-if="hasThumbnail(item.thumb)" :src="thumbSrc(item.thumb)" :alt="item.label" />
+                <span v-else>{{ item.label }}</span>
+              </div>
+              <figcaption>{{ item.label }}</figcaption>
+            </figure>
+            </div>
+            <button v-show="stripEdges.pickRight" type="button" class="strip-arrow next" aria-label="向右" @click="nudgeStrip(pickStrip, 1)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6" /></svg>
+            </button>
+          </div>
+          <p ref="tagLine" class="tag-line">
+            <span
+              v-for="(item, index) in activePhrases"
+              :key="item.key"
+              class="tag-token"
+              :class="{ selected: selectedKey === item.key, dragging: dragKey === item.key, muted: item.muted }"
+              :data-key="item.key"
+              @pointerdown="onPhrasePointerDown($event, item.key)"
+            >
+              <span class="hash-row">
+                <span class="hash" :class="`kind-${item.group}`">{{ phrasePreview(item) }}<template v-if="index < activePhrases.length - 1">, </template></span>
+              </span>
+              <small :class="`kind-${item.group}`"><template v-if="drawerKind === 'all'">{{ item.kindLabel }} · </template>{{ phraseCountLabel(item.count) }}</small>
+            </span>
+            <i v-if="dragCaret" class="drag-caret" :style="{ left: `${dragCaret.x}px`, top: `${dragCaret.y}px`, height: `${dragCaret.h}px` }" />
+          </p>
+          <Transition name="tune">
+            <div v-if="selectedPhrase" class="tune" @pointerdown.stop>
+              <i class="tune-arrow" :style="{ left: `${tuneAnchor}px` }" />
+              <div class="tune-body">
+              <div class="tune-main">
+                <div class="tune-name">
+                  <strong>{{ selectedPhrase.label }}</strong>
+                  <span v-if="selectedPhrase.detail && selectedPhrase.detail !== selectedPhrase.label">{{ selectedPhrase.detail }}</span>
+                </div>
+                <div class="tune-step">
+                  <button type="button" aria-label="降低權重" @click="nudgePhrase(selectedPhrase.key, -1)">−</button>
+                  <b>{{ formatWeight(selectedPhrase.weight) }}</b>
+                  <button type="button" aria-label="提高權重" @click="nudgePhrase(selectedPhrase.key, 1)">+</button>
+                </div>
+                <button type="button" class="tune-clear" @click="clearPhraseWeight(selectedPhrase.key)">清除權重</button>
+              </div>
+              <div class="tune-actions">
+                <button type="button" :class="{ on: selectedPhrase.muted }" :aria-pressed="selectedPhrase.muted" @click="setPhraseMuted(selectedPhrase.key, !selectedPhrase.muted)">禁用</button>
+                <button type="button" @click="removeDrawerItem(selectedPhrase.key)">刪除</button>
+              </div>
+              </div>
+            </div>
+          </Transition>
+        </template>
+      </div>
+      <section class="materials">
+        <div class="materials-head">
+          <strong>素材</strong>
+          <button type="button" :class="{ on: materialTab === 'recent' }" @click="materialTab = 'recent'">
+            最近複製 <em>{{ addedMaterials.length }}</em>
+          </button>
+          <button type="button" :class="{ on: materialTab === 'saved' }" @click="materialTab = 'saved'">收藏</button>
+        </div>
+        <p v-if="!materialChips.length" class="materials-empty">
+          {{ materialTab === 'recent' ? '還沒有複製過的提示詞。' : '還沒有收藏。' }}
+        </p>
+        <div v-else class="material-grid">
+          <div v-for="item in materialChips" :key="item.id" class="material-chip">
+            <button type="button" class="material-main" @click="useMaterial(item.id, $event)">
+              <img v-if="hasThumbnail(item.thumb)" :src="thumbSrc(item.thumb)" alt="" />
+              <span v-else class="material-fallback"></span>
+              {{ item.name }}
+            </button>
+            <button type="button" class="material-remove" aria-label="移除" @click="removeMaterial(item.id)">×</button>
+          </div>
+        </div>
+      </section>
+      <div class="syntax-switch" role="radiogroup" aria-label="模型語法格式">
+        <span class="syntax-thumb" :style="{ transform: `translateX(${syntaxIndex * 100}%)` }" />
+        <button
+          v-for="mode in SYNTAX_MODES"
+          :key="mode.id"
+          type="button"
+          role="radio"
+          :class="{ on: syntaxMode === mode.id }"
+          :aria-checked="syntaxMode === mode.id"
+          @click="syntaxMode = mode.id"
+        >{{ mode.label }}</button>
+      </div>
+      <footer class="copy-foot">
+        <button
+          class="copy-icon"
+          :class="{ done: promptCopied }"
+          type="button"
+          :aria-label="promptCopied ? '已複製提示詞' : '複製完整 Prompt'"
+          @click="copyPrompt"
+        >
+          <svg v-if="!promptCopied" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="8" width="12" height="12" rx="2" />
+            <path d="M4 16V6a2 2 0 0 1 2-2h10" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12l5 5L20 7" />
+          </svg>
+        </button>
       </footer>
+      </div>
     </aside>
+    <Teleport to="body">
+      <Transition name="copy-slip">
+        <article
+          v-if="copySlip"
+          class="copy-slip"
+          :class="{ expanded: copySlip.expanded, bad: !copySlip.ok }"
+          role="status"
+          @click="toggleCopySlip"
+          @mouseenter="pauseCopySlip"
+          @mouseleave="resumeCopySlip"
+        >
+          <i :key="copySlipStamp" class="copy-seal" aria-hidden="true">
+            <svg v-if="copySlip.ok" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></svg>
+            <svg v-else viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </i>
+          <div class="copy-slip-copy">
+            <p class="copy-slip-title">
+              <strong>{{ copySlip.ok ? '已複製提示詞' : '複製失敗，請再試一次' }}</strong>
+              <em v-if="copySlip.ok">{{ copySlip.count }} 字元</em>
+            </p>
+            <p v-if="copySlip.ok" class="copy-slip-preview">{{ copySlip.text }}</p>
+          </div>
+          <button v-if="copySlip.ok" type="button" class="copy-slip-view" @click.stop="viewSavedCopies">查看</button>
+        </article>
+      </Transition>
+    </Teleport>
+    <Teleport to="body">
+      <div
+        v-if="dragPhrase"
+        class="drag-ghost"
+        :style="{ left: `${dragPoint.x}px`, top: `${dragPoint.y}px` }"
+      >#{{ dragPhrase.label }}</div>
+    </Teleport>
+    <Teleport to="body">
+      <div
+        v-if="pickPreview"
+        class="pick-preview"
+        :style="{ top: `${pickPreview.top}px`, right: `${pickPreview.right}px` }"
+      >
+        <img :src="pickPreview.src" alt="" />
+      </div>
+    </Teleport>
 
-    <div v-if="previewCharacter || previewArtist" class="sheet preview-sheet" @click.self="previewCharacter = null; previewArtist = null">
+    <div v-if="previewCharacter || previewArtist || previewLens" class="sheet preview-sheet" @click.self="previewCharacter = null; previewArtist = null; previewLens = null">
       <figure v-if="previewCharacter" class="preview" role="dialog" aria-modal="true" :aria-label="previewCharacter.name">
         <img v-if="hasThumbnail(previewCharacter.thumbnailUrl)" :src="thumbSrc(previewCharacter.thumbnailUrl)" :alt="previewCharacter.name" />
         <div v-else class="placeholder preview-placeholder">
@@ -1381,8 +3818,8 @@ function saveStep() {
           <button v-if="!hasThumbnail(previewCharacter.thumbnailUrl)" type="button" @click="copyCharacterText(previewCharacter, 'all')">
             {{ copiedKey === `${previewCharacter.tag}:all` ? '已複製' : copiedKey === `${previewCharacter.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
           </button>
-          <button type="button" @click="chooseCharacter(previewCharacter)">
-            {{ pickedCharacter?.tag === previewCharacter.tag ? '✓ 已加入' : '加入 Prompt' }}
+          <button type="button" @click="chooseCharacter(previewCharacter, $event)">
+            {{ characterSelected(previewCharacter.tag) ? '✓ 已加入' : '加入 Prompt' }}
           </button>
         </div>
       </figure>
@@ -1400,11 +3837,58 @@ function saveStep() {
           <button type="button" @click="copyArtistPrompt(previewArtist)">
             {{ copiedKey === `${previewArtist.tag}:artist` ? '已複製' : copiedKey === `${previewArtist.tag}:artist-fail` ? '複製失敗' : (hasThumbnail(previewArtist.thumbnailUrl) ? '複製 Prompt' : '複製 Trigger') }}
           </button>
-          <button type="button" @click="toggleArtist(previewArtist)">
+          <button type="button" @click="toggleArtist(previewArtist, $event)">
             {{ artistSelected(previewArtist.tag) ? '✓ 已加入' : '加入 Prompt' }}
           </button>
         </div>
       </figure>
+      <figure v-else-if="previewLens" class="preview" role="dialog" aria-modal="true" :aria-label="lensPromptText(previewLens)">
+        <img v-if="hasThumbnail(previewLens.previewUrl)" :src="thumbSrc(previewLens.previewUrl)" :alt="lensPromptText(previewLens)" />
+        <div v-else class="placeholder preview-placeholder">
+          <strong>{{ lensPromptText(previewLens) }}</strong>
+          <span>{{ previewLens.labelZh }}</span>
+        </div>
+        <figcaption>
+          <strong>{{ lensPromptText(previewLens) }}</strong>
+          <span>{{ previewLens.labelZh }}</span>
+        </figcaption>
+        <div class="preview-actions">
+          <button v-if="section === 'style'" type="button" @click="copyStylePrompt(previewLens)">
+            {{ copiedKey === `${previewLens.group}:${previewLens.tagEn}:style` ? '已複製' : copiedKey === `${previewLens.group}:${previewLens.tagEn}:style-fail` ? '複製失敗' : (hasThumbnail(previewLens.previewUrl) ? '複製 Prompt' : '複製 Trigger') }}
+          </button>
+          <button v-else type="button" @click="copyLensPrompt(previewLens)">
+            {{ copiedKey === `${previewLens.group}:${previewLens.tagEn}:lens` ? '已複製' : copiedKey === `${previewLens.group}:${previewLens.tagEn}:lens-fail` ? '複製失敗' : (hasThumbnail(previewLens.previewUrl) ? '複製 Prompt' : '複製 Trigger') }}
+          </button>
+          <button v-if="section === 'style'" type="button" @click="toggleStyle(previewLens, $event)">
+            {{ styleSelected(previewLens) ? '✓ 已加入' : '加入 Prompt' }}
+          </button>
+          <button v-else type="button" @click="toggleLens(previewLens, $event)">
+            {{ lensSelected(previewLens) ? '✓ 已加入' : '加入 Prompt' }}
+          </button>
+        </div>
+      </figure>
+    </div>
+
+    <div v-if="lensConsentOpen" class="sheet" @click.self="lensConsentOpen = false">
+      <div class="dialog lens-guard" role="dialog" aria-modal="true" aria-labelledby="lens-guard-title">
+        <h2 id="lens-guard-title">顯示限制級內容</h2>
+        <p>這些鏡頭詞在表上標成限制級。保護模式會把它們整筆藏起來，同意之後才會出現在圖庫裡。</p>
+        <div class="row">
+          <button type="button" @click="lensConsentOpen = false">保持保護</button>
+          <button class="copy" type="button" @click="agreeLensReveal">同意顯示</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="styleConsentOpen" class="sheet" @click.self="styleConsentOpen = false">
+      <div class="dialog lens-guard" role="dialog" aria-modal="true" aria-labelledby="style-guard-title">
+        <h2 id="style-guard-title">顯示限制級內容</h2>
+        <p>這些畫面風格詞在表上標成限制級。保護模式會把它們整筆藏起來，同意之後才會出現在圖庫裡。</p>
+        <div class="row">
+          <button type="button" @click="styleConsentOpen = false">保持保護</button>
+          <button class="copy" type="button" @click="agreeStyleReveal">同意顯示</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="settingsOpen" class="sheet" @click.self="settingsOpen = false">
@@ -1425,12 +3909,22 @@ function saveStep() {
 <style scoped>
 .bench {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   height: 100svh;
   min-height: 100svh;
+  overflow: hidden;
   background: var(--paper-cream);
   color: var(--ink-dark);
   font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+}
+
+.bench-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100svh;
 }
 
 .mast {
@@ -1452,17 +3946,10 @@ function saveStep() {
   margin-left: auto;
 }
 
-.gear {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border: 0;
-  border-radius: 999px;
-  background: var(--sunlight-gold);
-  color: var(--ink-dark);
-  font-size: 14px;
-  cursor: pointer;
+.drawer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .workspace {
@@ -1472,13 +3959,32 @@ function saveStep() {
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 20px;
   padding: 12px 20px 0;
+  transition: grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1), gap 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.workspace.rail-closed {
+  grid-template-columns: 0px minmax(0, 1fr);
+  gap: 0;
+}
+
+.workspace.solo {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 
 .rail {
   display: flex;
+  min-width: 0;
   min-height: 0;
   flex-direction: column;
   align-items: stretch;
+  overflow: hidden;
+}
+
+.rail-filters {
+  width: 280px;
+  min-width: 280px;
+  height: 100%;
   overflow: auto;
 }
 
@@ -1513,8 +4019,11 @@ function saveStep() {
 
 .rail nav {
   display: grid;
-  width: 100%;
+  width: 280px;
+  min-width: 280px;
+  height: 100%;
   gap: 6px;
+  overflow: auto;
 }
 
 .rail nav button {
@@ -1559,8 +4068,20 @@ function saveStep() {
   gap: 10px;
   overflow: auto;
   padding: 0 0 12px;
-  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
-  font-size: 15px;
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.rail-filters button,
+.rail-filters select,
+.rail-filters input,
+.rail-filters .facet-head,
+.rail-filters .facet-option,
+.rail-filters .facet-count {
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .facet {
@@ -1580,8 +4101,6 @@ function saveStep() {
   background: transparent;
   padding: 8px 10px;
   color: var(--ink-dark);
-  font-size: 16px;
-  font-weight: 700;
   cursor: pointer;
 }
 
@@ -1634,13 +4153,91 @@ function saveStep() {
   border-radius: 8px;
   padding: 6px;
   color: var(--ink-dark);
-  font-size: 15px;
+}
+
+.rail-filters button.facet-option {
+  display: grid;
+  width: 100%;
+  min-height: 0;
+  grid-template-columns: 18px max-content max-content;
+  justify-content: start;
+  align-items: center;
+  justify-items: start;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.rail-filters button.facet-option .facet-name,
+.rail-filters button.facet-option .facet-count {
+  width: max-content;
+  min-width: max-content;
+  overflow: visible;
+  font-variant-numeric: lining-nums;
+}
+
+.rail-filters button.facet-option.filter-option {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  justify-content: stretch;
+  justify-items: stretch;
+}
+
+.rail-filters button.facet-option.filter-option .facet-name {
+  width: auto;
+  min-width: 0;
+}
+
+.rail-filters button.facet-option.filter-option .facet-count {
+  width: auto;
+  justify-self: end;
+}
+
+.rail-filters button.facet-option:hover {
+  border-color: rgba(229, 185, 107, 0.9);
+  background: rgba(229, 185, 107, 0.28);
+  box-shadow: inset 3px 0 0 var(--sunlight-gold);
+}
+
+.rail-filters button.facet-option.on {
+  border-color: var(--sunlight-gold);
+  background: var(--sunlight-gold);
+  box-shadow: none;
+}
+
+.rail-filters button.facet-option.on:hover {
+  border-color: #c9963d;
+  background: #efc98a;
+}
+
+.facet-option .facet-name:only-child {
+  grid-column: 1 / -1;
+}
+
+.facet-head,
+.facet-option {
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.facet-head:hover {
+  background: rgba(229, 185, 107, 0.22);
+}
+
+.facet-option:hover {
+  border-color: rgba(229, 185, 107, 0.9);
+  background: rgba(229, 185, 107, 0.28);
+  box-shadow: inset 3px 0 0 var(--sunlight-gold);
 }
 
 .facet-option.on {
   border-color: var(--sunlight-gold);
   background: var(--sunlight-gold);
   color: var(--ink-dark);
+}
+
+.facet-option.on:hover {
+  border-color: #c9963d;
+  background: #efc98a;
 }
 
 .facet-option input {
@@ -1661,26 +4258,44 @@ function saveStep() {
 
 .facet-count {
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
 }
 
 .active-filters {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin: 0 20px 8px;
-  border: 1px solid rgba(30, 36, 32, 0.16);
-  border-radius: 12px;
-  background: #fffdf8;
-  padding: 8px 12px;
+  margin: 0 20px 4px;
+  padding: 4px 0;
   color: var(--ink-dark);
-  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
-  font-size: 16px;
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.active-filters .page-tools,
+.active-filters .page-tools button,
+.active-filters strong {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
 }
 
 .active-filters strong {
   flex: none;
-  font-size: 16px;
+  margin-left: auto;
+}
+
+.sort-options {
+  margin-left: auto;
+}
+
+.active-filters:has(.sort-options) strong {
+  margin-left: 16px;
+}
+
+.active-filters .page-tools button {
+  min-height: 30px;
 }
 
 .active-chips {
@@ -1728,7 +4343,7 @@ function saveStep() {
   height: 48px;
   align-items: center;
   margin-top: 12px;
-  padding: 0 8px 0 18px;
+  padding: 0 8px 0 4px;
   border: 1px solid rgba(229, 185, 107, 0.85);
   border-radius: 999px;
   background: #fffdf8;
@@ -1765,6 +4380,16 @@ function saveStep() {
   stroke-linecap: round;
 }
 
+.search .rail-toggle:hover,
+.search .rail-toggle[aria-expanded="false"] {
+  background: rgba(229, 185, 107, 0.45);
+}
+
+.search .rail-toggle:focus-visible {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 2px;
+}
+
 .filter,
 .menu,
 .pop {
@@ -1789,13 +4414,9 @@ function saveStep() {
 .menu button,
 .pop button,
 .preset button,
-.dialog button {
-  border: 0;
-  border-radius: 999px;
-  background: var(--paper-aged);
-  padding: 8px 12px;
-  text-align: left;
-  cursor: pointer;
+.dialog button.copy {
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .account {
@@ -1826,24 +4447,55 @@ function saveStep() {
 
 .to-analyze {
   flex: none;
+  border: 0;
   border-radius: 999px;
   background: var(--paper-aged);
   padding: 8px 14px;
   color: var(--ink-dark);
-  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
-  font-size: 15px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
   text-decoration: none;
+  cursor: pointer;
 }
 
-.to-analyze:hover {
+.to-analyze:hover,
+.to-analyze.on {
   background: var(--sunlight-gold);
+}
+
+.nav-stack {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .chips {
   display: flex;
   min-width: 0;
+  flex-wrap: nowrap;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.chips::-webkit-scrollbar { display: none; }
+.chips button { white-space: nowrap; }
+
+.catalog-chip {
+  font-size: 15px;
+  padding: 6px 12px;
 }
 
 .chips button {
@@ -1852,6 +4504,8 @@ function saveStep() {
   border-radius: 999px;
   background: var(--paper-aged);
   padding: 8px 14px;
+  font-size: 16px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1874,6 +4528,23 @@ function saveStep() {
   flex: 1;
   overflow: auto;
   padding: 4px 20px 80px;
+}
+
+.board:has(.catalog-host),
+.board:has(.draw-host) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-right: 8px;
+}
+
+.draw-host {
+  min-height: 0;
+  height: 100%;
+}
+
+.catalog-host {
+  min-height: 0;
 }
 
 .masonry {
@@ -1945,7 +4616,7 @@ function saveStep() {
 
 .placeholder span {
   color: #57534e;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .card.no-thumb .artist-actions,
@@ -1965,8 +4636,8 @@ function saveStep() {
   border-radius: 999px;
   background: var(--sunlight-gold);
   color: var(--ink-dark);
-  padding: 4px 6px;
-  font-size: 12px;
+  padding: 6px 8px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -2030,8 +4701,8 @@ function saveStep() {
   background: rgba(17, 17, 17, 0.55);
   padding: 0 8px;
   color: #fff;
-  font-size: 12px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 28px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2284,12 +4955,20 @@ function saveStep() {
   gap: 12px;
 }
 
+.board :deep(.pager.ink p) {
+  font-size: 16px;
+}
+
+.board :deep(.pager.ink .button) {
+  font-size: 15px;
+}
+
 .page-tools {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--ink-dark);
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 560;
 }
 
@@ -2319,7 +4998,7 @@ function saveStep() {
 .meta strong,
 .preset strong {
   display: block;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 650;
 }
 
@@ -2327,7 +5006,7 @@ function saveStep() {
 .preset span,
 .muted {
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .cast-meta {
@@ -2342,17 +5021,17 @@ function saveStep() {
 .cast-meta strong,
 .cast-meta span {
   overflow: hidden;
-  line-height: 1.1;
+  line-height: 1.35;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .cast-meta strong {
-  font-size: 12px;
+  font-size: 16px;
 }
 
 .cast-meta span {
-  font-size: 11px;
+  font-size: 15px;
 }
 
 .love {
@@ -2383,6 +5062,10 @@ function saveStep() {
   background: rgba(17, 17, 17, 0.35);
   padding: 0;
   cursor: pointer;
+}
+
+.folder.solo {
+  top: 8px;
 }
 
 .folder svg {
@@ -2456,6 +5139,11 @@ function saveStep() {
   border: 0;
   border-radius: 999px;
   padding: 0;
+}
+
+.folder-pop i.tested-dot {
+  border: 1.5px solid var(--ink-dark);
+  background: transparent;
 }
 
 .folder-pop em {
@@ -2641,29 +5329,110 @@ function saveStep() {
   background: #fffdf8;
 }
 
-.fab {
+.fab-stack {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  border: 0;
+  z-index: 6;
+  display: grid;
+  gap: 10px;
+}
+
+.fab-icon {
+  position: relative;
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid rgba(30, 36, 32, 0.12);
   border-radius: 999px;
-  background: var(--sunlight-gold);
+  background: #fffdf8;
   color: var(--ink-dark);
-  padding: 14px 18px;
+  box-shadow: 0 8px 20px rgba(30, 36, 32, 0.12);
   cursor: pointer;
 }
 
+.fab-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ink-dark);
+  color: #fffdf8;
+  font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: lining-nums;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.fab-badge.bump {
+  animation: badge-pop 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes badge-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fab-badge.bump {
+    animation: none;
+  }
+}
+
+.fab-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fab-icon.gold {
+  border-color: transparent;
+  background: var(--sunlight-gold);
+}
+
+.fab-icon:hover {
+  background: rgba(229, 185, 107, 0.45);
+}
+
+.fab-icon.gold:hover {
+  background: #efc98a;
+}
+
 .drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  z-index: 8;
-  display: flex;
-  width: min(380px, 100vw);
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 0;
   height: 100svh;
-  flex-direction: column;
-  border-left: 1px solid rgba(30, 36, 32, 0.12);
+  overflow: hidden;
   background: var(--paper-cream);
+  transition: width 280ms ease;
+}
+
+.drawer.open {
+  width: min(380px, 46vw);
+  border-left: 1px solid rgba(30, 36, 32, 0.12);
+}
+
+.drawer-pane {
+  display: flex;
+  width: min(380px, 46vw);
+  height: 100%;
+  flex: none;
+  flex-direction: column;
 }
 
 .drawer header,
@@ -2676,16 +5445,621 @@ function saveStep() {
   justify-content: space-between;
 }
 
-.stack {
+.h-strip {
+  position: relative;
+}
+
+.h-strip .strip-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.78);
+  color: var(--ink-dark);
+  box-shadow: 0 4px 14px rgba(30, 36, 32, 0.12);
+  opacity: 0;
+  transform: translateY(-50%);
+  pointer-events: none;
+  cursor: pointer;
+}
+
+.h-strip:hover .strip-arrow {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.h-strip .strip-arrow.prev {
+  left: 4px;
+}
+
+.h-strip .strip-arrow.next {
+  right: 4px;
+}
+
+.h-strip .strip-arrow svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kind-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 0 16px 12px;
+  scrollbar-width: none;
+}
+
+.kind-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.kind-tabs button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 6px 12px;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kind-tabs button.on {
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
+}
+
+.kind-tabs em {
+  font-style: normal;
+  font-size: 13px;
+}
+
+.phrase-box {
   min-height: 0;
   flex: 1;
   overflow: auto;
-  padding: 0 16px;
+  margin: 0 16px;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 16px;
+  background: #fffdf8;
+  padding: 16px;
 }
 
-.line {
-  margin-bottom: 8px;
+.phrase-empty {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 16px;
+}
+
+.pick-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pick-row::-webkit-scrollbar {
+  display: none;
+}
+
+.pick-row figure {
+  position: relative;
+  flex: none;
+  width: 72px;
+  margin: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: opacity 160ms ease;
+}
+
+.pick-row figure.selected .pick-shot {
+  box-shadow: 0 0 0 2px var(--sunlight-gold);
+}
+
+.pick-row figure.dragging {
+  opacity: 0.4;
+}
+
+.pick-row figure.muted {
+  opacity: 0.45;
+}
+
+.pick-shot {
+  position: relative;
+  height: 72px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--paper-aged);
+}
+
+.pick-shot img,
+.pick-shot span {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  object-fit: cover;
+  object-position: top center;
+  padding: 4px;
+  color: var(--ink-dark);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.pick-shot img {
+  padding: 0;
+}
+
+.pick-preview {
+  position: fixed;
+  z-index: 30;
+  width: 220px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.pick-preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 297 / 445;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 12px;
+  background: #eae6df;
+  box-shadow: 0 18px 40px rgba(30, 36, 32, 0.28);
+}
+
+.pick-row figcaption {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-line {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 4px;
+  margin: 14px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.tag-token {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  border-radius: 6px;
+  padding: 1px 3px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  transition: background 160ms ease, opacity 160ms ease;
+}
+
+.tag-token:hover {
+  background: rgba(229, 185, 107, 0.28);
+}
+
+.tag-token.selected {
+  background: rgba(229, 185, 107, 0.72);
+}
+
+.phrase-box.sorting,
+.phrase-box.sorting .tag-token {
+  cursor: grabbing;
+}
+
+.tag-token.dragging {
+  opacity: 0.28;
+}
+
+.tag-token.dragging .hash {
+  outline: 1px dashed rgba(180, 132, 42, 0.9);
+  outline-offset: 3px;
+}
+
+.tag-token.muted .hash {
+  text-decoration: line-through;
+}
+
+.drag-caret {
+  position: absolute;
+  width: 2px;
+  border-radius: 2px;
+  background: #c4923a;
+  box-shadow: 0 0 0 3px rgba(229, 185, 107, 0.45);
+  pointer-events: none;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 80;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #fffdf8;
+  color: #3a4fc4;
+  font-family: "Cormorant Garamond", "Noto Serif TC", serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow:
+    0 14px 28px rgba(30, 36, 32, 0.16),
+    0 0 0 1px rgba(229, 185, 107, 0.95);
+  pointer-events: none;
+  transform: translate(-24%, -145%) rotate(-2deg) scale(1.04);
+}
+
+.tune {
+  position: relative;
+  margin-top: 14px;
+  border: 1px solid rgba(30, 36, 32, 0.1);
+  border-radius: 14px;
+  background: #f6efe2;
+}
+
+.tune-body {
+  padding: 12px;
+}
+
+.tune-arrow {
+  position: absolute;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-top: 1px solid rgba(30, 36, 32, 0.1);
+  border-left: 1px solid rgba(30, 36, 32, 0.1);
+  background: #f6efe2;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.tune-enter-active,
+.tune-leave-active {
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tune-enter-from,
+.tune-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.tune-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.tune-name {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 120px;
+  flex-direction: column;
+}
+
+.tune-name strong {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tune-name span {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tune-step {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 999px;
+  background: #fffdf8;
+  box-shadow: inset 0 0 0 1px rgba(30, 36, 32, 0.12);
+}
+
+.tune-step button {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-dark);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tune-step button:hover {
+  background: rgba(229, 185, 107, 0.45);
+}
+
+.tune-step b {
+  min-width: 3.4em;
+  font-size: 14px;
+  font-variant-numeric: lining-nums;
+  font-weight: 600;
+  text-align: center;
+}
+
+.tune-clear {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  color: var(--ink-muted);
+  font: inherit;
   font-size: 13px;
+  cursor: pointer;
+}
+
+.tune-clear:hover {
+  color: var(--ink-dark);
+}
+
+.tune-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tune-actions button {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(30, 36, 32, 0.06);
+  padding: 6px 14px;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.tune-actions button:hover,
+.tune-actions button.on {
+  background: var(--sunlight-gold);
+}
+
+.tag-line .hash {
+  color: #3a4fc4;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.tag-line .hash.kind-artists,
+.tag-token small.kind-artists {
+  color: #c4453c;
+}
+
+.tag-line .hash.kind-characters,
+.tag-token small.kind-characters {
+  color: #7a45b0;
+}
+
+.tag-line .hash.kind-clothing,
+.tag-token small.kind-clothing {
+  color: #2a5fbf;
+}
+
+.tag-line .hash.kind-pose,
+.tag-token small.kind-pose {
+  color: #2d8a4e;
+}
+
+.tag-line .tag-token.muted .hash,
+.tag-line .tag-token.muted small {
+  color: var(--ink-muted);
+}
+
+.hash-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.tag-weight {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-weight: 600;
+}
+
+.tag-token small {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.materials {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.materials-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.materials-head strong {
+  margin-right: 4px;
+  font-size: 15px;
+}
+
+.materials-head button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 4px 10px;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.materials-head button.on {
+  background: #fffdf8;
+  color: var(--ink-dark);
+  box-shadow: inset 0 0 0 1px rgba(30, 36, 32, 0.12);
+}
+
+.materials-head em {
+  font-style: normal;
+}
+
+.materials-empty {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+.syntax-switch {
+  position: relative;
+  display: flex;
+  margin: 12px 16px 0;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--paper-aged);
+}
+
+.syntax-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  pointer-events: none;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.syntax-switch button {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 8px 4px;
+  color: var(--ink-muted);
+  font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: color 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.syntax-switch button.on,
+.syntax-switch button:hover {
+  color: var(--ink-dark);
+}
+
+.syntax-switch button.on {
+  font-weight: 600;
+}
+
+.syntax-switch button:active {
+  transform: scale(0.98);
+}
+
+.syntax-switch button:focus-visible {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .syntax-thumb,
+  .syntax-switch button {
+    transition: none;
+  }
+}
+
+.material-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.material-chip {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.material-grid .material-main {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(30, 36, 32, 0.12);
+  border-radius: 999px;
+  background: #fffdf8;
+  padding: 4px 10px 4px 4px;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.material-grid .material-remove {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: #fffdf8;
+  box-shadow: 0 0 0 1px rgba(30, 36, 32, 0.16);
+  padding: 0;
+  color: var(--ink-dark);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.material-grid img,
+.material-fallback {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 999px;
+  object-fit: cover;
+  background: var(--paper-aged);
 }
 
 .nudge button,
@@ -2710,9 +6084,179 @@ function saveStep() {
   font: inherit;
 }
 
-.copy {
-  background: var(--sunlight-gold) !important;
+.drawer footer.copy-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.copy-slip {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 24px;
+  display: grid;
+  width: min(520px, 90vw);
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  border: 1px solid rgba(30, 43, 36, 0.14);
+  border-radius: 16px;
+  background: #fffdf8;
+  padding: 14px 16px;
+  box-shadow: 0 16px 40px rgba(30, 36, 32, 0.18);
   color: var(--ink-dark);
+  font-family: "Cormorant Garamond", "Noto Serif TC", serif;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.copy-slip.expanded {
+  align-items: start;
+}
+
+.copy-seal {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  transform-origin: center;
+  animation: copy-stamp 180ms ease-out;
+}
+
+.copy-slip.bad .copy-seal {
+  background: #9c3b32;
+}
+
+.copy-seal svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.copy-slip-copy {
+  min-width: 0;
+}
+
+.copy-slip-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.copy-slip-title strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-dark);
+}
+
+.copy-slip-title em {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-style: normal;
+  font-variant-numeric: lining-nums;
+}
+
+.copy-slip-preview {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.copy-slip.expanded .copy-slip-preview {
+  display: block;
+}
+
+.copy-slip-view {
+  border: 1px solid rgba(30, 36, 32, 0.14);
+  border-radius: 999px;
+  background: transparent;
+  padding: 4px 10px;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.copy-slip-enter-active {
+  transition: transform 240ms ease-out, opacity 240ms ease-out;
+}
+
+.copy-slip-leave-active {
+  transition: opacity 240ms ease-out;
+}
+
+.copy-slip-enter-from {
+  opacity: 0;
+  transform: translateX(-50%) translateY(16px);
+}
+
+.copy-slip-leave-to {
+  opacity: 0;
+}
+
+@keyframes copy-stamp {
+  from { transform: scale(1.15); }
+  to { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copy-seal {
+    animation: none;
+  }
+
+  .copy-slip-enter-active,
+  .copy-slip-leave-active {
+    transition: opacity 240ms ease-out;
+  }
+
+  .copy-slip-enter-from {
+    transform: translateX(-50%);
+  }
+}
+
+.drawer footer .copy-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunlight-gold);
+  padding: 0;
+  color: var(--ink-dark);
+  cursor: pointer;
+}
+
+.drawer footer .copy-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drawer footer .copy-icon.done {
+  background: var(--ink-dark);
+  color: #fffdf8;
 }
 
 .sheet {
@@ -2738,8 +6282,89 @@ function saveStep() {
   font-size: 18px;
 }
 
+.lens-guard {
+  gap: 12px;
+  padding: 22px 24px 18px;
+  border: 1px solid rgba(229, 185, 107, 0.62);
+  border-radius: 28px;
+  background: #fffdf8;
+  box-shadow: 0 18px 44px rgba(30, 36, 32, 0.18);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+}
+
+.lens-guard h2,
+.lens-guard p {
+  color: var(--ink-dark);
+}
+
+.lens-guard h2 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.lens-guard p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.lens-guard .row {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.lens-guard .row button {
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-aged);
+  padding: 8px 18px;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.lens-guard .row button:hover {
+  background: #efe6d4;
+}
+
+.lens-guard .row button.copy,
+.lens-guard .row button.copy:hover {
+  background: var(--sunlight-gold);
+}
+
+.lens-hidden {
+  margin: 8px 4px 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
 .empty {
   color: var(--ink-muted);
+}
+
+.board:has(.empty.solo) {
+  display: grid;
+  place-items: center;
+}
+
+.empty.solo {
+  max-width: 22rem;
+  margin: 0;
+  color: var(--ink-muted);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace {
+    transition: none;
+  }
 }
 
 @media (max-width: 760px) {
@@ -2748,6 +6373,12 @@ function saveStep() {
     gap: 12px;
     padding-right: 12px;
     padding-left: 12px;
+  }
+
+  .rail-filters,
+  .rail nav {
+    width: 220px;
+    min-width: 220px;
   }
 
   .mast {

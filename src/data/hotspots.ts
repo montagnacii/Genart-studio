@@ -58,7 +58,7 @@ export const sceneHotspots: SceneHotspot[] = [
     u: 0.5,
     v: 0.74,
     hit: 0.07,
-    action: { kind: 'route', to: '/lab/stroke-paint' },
+    action: { kind: 'route', to: '/desk' },
   },
   {
     id: 'garden',
