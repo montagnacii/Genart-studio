@@ -51,9 +51,10 @@ async function loadFolders() {
       return
     }
     folders.value = payload.data
-    if (!folder.value && payload.data.length) {
-      folder.value = payload.data[0].name
-      listName.value = payload.data[0].lists[0] ?? ''
+    const first = payload.data[0]
+    if (!folder.value && first) {
+      folder.value = first.name
+      listName.value = first.lists[0] ?? ''
     }
   } catch {
     noticeOk.value = false

@@ -44,16 +44,23 @@ function iso(date: Date) {
 }
 
 function parseIso(value: string) {
-  const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, (month || 1) - 1, day || 1)
+  const parts = value.split('-').map(Number)
+  const year = parts[0] ?? 1970
+  const month = parts[1] || 1
+  const day = parts[2] || 1
+  return new Date(year, month - 1, day)
+}
+
+function weekdayName(date: Date) {
+  return WEEKDAYS[date.getDay()] ?? ''
 }
 
 function formatLong(date: Date) {
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 星期${WEEKDAYS[date.getDay()]}`
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 星期${weekdayName(date)}`
 }
 
 function formatShort(date: Date) {
-  return `${date.getMonth() + 1}月${date.getDate()}日 星期${WEEKDAYS[date.getDay()]}`
+  return `${date.getMonth() + 1}月${date.getDate()}日 星期${weekdayName(date)}`
 }
 
 function monthCells(monthStart: Date) {
@@ -87,8 +94,13 @@ async function refresh() {
   notice.value = ''
   try {
     const grid = cells.value
-    const from = iso(grid[0])
-    const to = iso(grid[grid.length - 1])
+    const start = grid[0]
+    const end = grid[grid.length - 1]
+    if (!start || !end) {
+      return
+    }
+    const from = iso(start)
+    const to = iso(end)
     const tomorrow = new Date(today)
     tomorrow.setDate(today.getDate() + 1)
     const horizon = new Date(today)

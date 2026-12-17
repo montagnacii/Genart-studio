@@ -161,7 +161,11 @@ export type ArtistMark = {
   tested: boolean
 }
 
-export const ARTIST_CATEGORY_COLORS = ['#7C6CF6', '#3C8DFF', '#2F9E6B', '#E2A322', '#E25B7A', '#8D6E63']
+export const ARTIST_CATEGORY_COLORS = ['#7C6CF6', '#3C8DFF', '#2F9E6B', '#E2A322', '#E25B7A', '#8D6E63'] as const
+
+export function artistCategoryColor(index: number) {
+  return ARTIST_CATEGORY_COLORS[index % ARTIST_CATEGORY_COLORS.length] ?? ARTIST_CATEGORY_COLORS[0]
+}
 
 export function listArtists(query: {
   q?: string

@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import markCrest from '@/assets/mark-crest.png'
 import {
   ARTIST_CATEGORY_COLORS,
+  artistCategoryColor,
   createArtistCategory,
   createCharacterCategory,
   deleteArtistCategory,
@@ -13,10 +14,8 @@ import {
   listCharacterCategories,
   listCharacterFacets,
   listCharacters,
-  listLens,
   listModifiers,
   listPresets,
-  listStyles,
   lookupArtistMarks,
   lookupCharacterMarks,
   toggleArtistCategory,
@@ -223,7 +222,7 @@ const menuTag = ref<string | null>(null)
 const menuPos = ref({ top: 0, left: 0 })
 const manageOpen = ref(false)
 const categoryName = ref('')
-const categoryColor = ref(ARTIST_CATEGORY_COLORS[0])
+const categoryColor = ref(artistCategoryColor(0))
 const categoryBusy = ref(false)
 const characters = ref<PromptCharacter[]>([])
 const favoriteCharacters = ref<PromptCharacter[]>(readFavoriteCharacters())
@@ -775,7 +774,7 @@ function stepPreview(direction: number) {
     const current = previewLens.value
     const index = list.findIndex((item) => item.group === current.group && item.tagEn === current.tagEn)
     const start = index < 0 ? 0 : index
-    previewLens.value = list[(start + direction + list.length) % list.length]
+    previewLens.value = list[(start + direction + list.length) % list.length] ?? null
     return
   }
   const character = previewCharacter.value
@@ -1116,14 +1115,14 @@ async function refreshMarks() {
   for (let index = 0; index < slugs.length; index += 80) {
     rows.push(...await lookupArtistMarks(token.value, slugs.slice(index, index + 80)))
   }
-  const next: Record<string, { favorite: boolean; categoryIds: number[] }> = {}
+  const next: Record<string, { favorite: boolean; categoryIds: number[]; tested: boolean }> = {}
   for (const row of rows) {
     next[row.artistSlug] = { favorite: row.favorite, categoryIds: row.categoryIds, tested: row.tested }
   }
   marks.value = next
 }
 
-function rememberMark(mark: { artistSlug: string; favorite: boolean; categoryIds: number[] }) {
+function rememberMark(mark: { artistSlug: string; favorite: boolean; categoryIds: number[]; tested: boolean }) {
   marks.value = {
     ...marks.value,
     [mark.artistSlug]: { favorite: mark.favorite, categoryIds: mark.categoryIds, tested: mark.tested },
@@ -1308,7 +1307,7 @@ async function addCategory() {
         },
       ]
       categoryName.value = ''
-      categoryColor.value = ARTIST_CATEGORY_COLORS[styleCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+      categoryColor.value = artistCategoryColor(styleCategories.value.length)
       persistStyleLibrary()
       return
     }
@@ -1323,7 +1322,7 @@ async function addCategory() {
       },
     ]
     categoryName.value = ''
-    categoryColor.value = ARTIST_CATEGORY_COLORS[lensCategories.value.length % ARTIST_CATEGORY_COLORS.length]
+    categoryColor.value = artistCategoryColor(lensCategories.value.length)
     persistLensLibrary()
     return
   }
@@ -1337,7 +1336,7 @@ async function addCategory() {
       : createArtistCategory(token.value, { name: categoryName.value, color: categoryColor.value }))
     categoryName.value = ''
     const count = manageTarget.value === 'character' ? characterCategories.value.length : artistCategories.value.length
-    categoryColor.value = ARTIST_CATEGORY_COLORS[count % ARTIST_CATEGORY_COLORS.length]
+    categoryColor.value = artistCategoryColor(count)
     await loadLibrary()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '新增群組失敗'
@@ -1645,6 +1644,9 @@ function placePhrase(fromKey: string, insertAt: number) {
   }
   const next = [...keys]
   const [moved] = next.splice(from, 1)
+  if (!moved) {
+    return
+  }
   next.splice(to, 0, moved)
   const nextOrders = { ...phraseOrders.value, [drawerKind.value]: next }
   if (drawerKind.value !== 'all') {
@@ -1719,6 +1721,9 @@ function measureInsert(clientX: number, clientY: number) {
       best = gap
       bestScore = score
     }
+  }
+  if (!best) {
+    return
   }
   const lineRect = line.getBoundingClientRect()
   dragInsert.value = best.index
@@ -2526,18 +2531,6 @@ async function reload() {
       }
     } else if (section.value === 'modifiers') {
       modifierGroups.value = await listModifiers()
-    } else if (section.value === 'camera') {
-      const catalogue = await listLens(!lensProtect.value)
-      lensGroups.value = catalogue.groups
-      lensHiddenCount.value = catalogue.hiddenCount
-      lensCatalogTotal.value = catalogue.totalCount
-        ?? catalogue.groups.reduce((total, group) => total + group.tags.length, 0) + catalogue.hiddenCount
-    } else if (section.value === 'style') {
-      const catalogue = await listStyles(!styleProtect.value)
-      styleGroups.value = catalogue.groups
-      styleHiddenCount.value = catalogue.hiddenCount
-      styleCatalogTotal.value = catalogue.totalCount
-        ?? catalogue.groups.reduce((total, group) => total + group.tags.length, 0) + catalogue.hiddenCount
     } else if (token.value) {
       presets.value = await listPresets(token.value)
     } else {
@@ -2727,18 +2720,18 @@ async function copyPrompt() {
 function applyPreset(preset: PromptPreset, event?: Event) {
   const raw = preset.artistTagsJson
   if (Array.isArray(raw)) {
-    pickedArtists.value = raw
-      .map((item) => {
-        if (!item || typeof item !== 'object') {
-          return null
-        }
-        const row = item as { tag?: string; weight?: number }
-        if (!row.tag) {
-          return null
-        }
-        return { tag: row.tag, name: row.tag, weight: Number(row.weight ?? 1), thumbnailUrl: null }
-      })
-      .filter((item): item is PickedArtist => item !== null)
+    const nextArtists: PickedArtist[] = []
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') {
+        continue
+      }
+      const row = item as { tag?: string; weight?: number }
+      if (!row.tag) {
+        continue
+      }
+      nextArtists.push({ tag: row.tag, name: row.tag, weight: Number(row.weight ?? 1), thumbnailUrl: null })
+    }
+    pickedArtists.value = nextArtists
   }
   pickedCharacters.value = preset.characterTag
     ? [{
@@ -3198,8 +3191,8 @@ function scrollChips(event: WheelEvent) {
             @go="goToPage"
           />
         </div>
-        <p v-if="loading && section !== 'draw'" class="empty">正在讀取圖庫…</p>
-        <p v-else-if="catalogEmpty && (section === 'artists' || section === 'characters' || section === 'camera' || section === 'style')" class="empty solo">{{ emptyCatalogText }}</p>
+        <p v-if="loading" class="empty">正在讀取圖庫…</p>
+        <p v-else-if="catalogEmpty && (section === 'artists' || section === 'characters')" class="empty solo">{{ emptyCatalogText }}</p>
 
         <div v-else-if="section === 'artists'" class="masonry">
           <article

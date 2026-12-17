@@ -50,7 +50,7 @@ watch(minPopularity, (value) => {
 })
 
 const cards = computed(() => {
-  const rows = CORE_SLOTS.map((slot) => ({
+  const rows: { id: string; label: string; tag: DrawSlot | null }[] = CORE_SLOTS.map((slot) => ({
     id: slot.id,
     label: slot.label,
     tag: bySlot.value[slot.id] ?? null,
@@ -174,8 +174,9 @@ function rerollOne(slotId: string) {
   }
   const lockedSlots = lockedSlotsPayload(slotId)
   for (const slot of CORE_SLOTS) {
-    if (slot.id !== slotId && bySlot.value[slot.id] && !lockedSlots[slot.id]) {
-      lockedSlots[slot.id] = bySlot.value[slot.id].tagEn
+    const current = bySlot.value[slot.id]
+    if (slot.id !== slotId && current && !lockedSlots[slot.id]) {
+      lockedSlots[slot.id] = current.tagEn
     }
   }
   if (slotId !== THEME_PROP && themeProp.value && !lockedSlots[THEME_PROP]) {

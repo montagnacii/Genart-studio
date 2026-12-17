@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   ARTIST_CATEGORY_COLORS,
+  artistCategoryColor,
   listCatalog,
   type ArtistCategory,
   type LensTag,
@@ -257,7 +258,7 @@ function addFolder() {
     {
       id,
       name,
-      color: ARTIST_CATEGORY_COLORS[folders.value.length % ARTIST_CATEGORY_COLORS.length],
+      color: artistCategoryColor(folders.value.length),
       sortOrder: folders.value.length,
       artistCount: 0,
     },
