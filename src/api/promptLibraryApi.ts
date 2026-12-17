@@ -108,6 +108,21 @@ function javaApiUrl(path: string) {
   return `${base}${path}`
 }
 
+function publicLibraryBase() {
+  if (import.meta.env.VITE_PROMPT_LIBRARY_USE_JAVA === 'true') {
+    return (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
+  }
+  const base = (import.meta.env.VITE_PUBLIC_PROMPT_LIBRARY_API_URL ?? '').replace(/\/$/, '')
+  if (!base) {
+    throw new Error('尚未設定 VITE_PUBLIC_PROMPT_LIBRARY_API_URL')
+  }
+  return base
+}
+
+function publicLibraryUrl(path: string) {
+  return `${publicLibraryBase()}${path}`
+}
+
 async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | null> {
   try {
     return (await response.json()) as ApiEnvelope<T>
@@ -117,15 +132,23 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestAt(javaApiUrl(path), init, '連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+}
+
+async function requestPublic<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestAt(publicLibraryUrl(path), init, '連不到公開圖庫。請稍後重試。')
+}
+
+async function requestAt<T>(url: string, init: RequestInit | undefined, offlineMessage: string): Promise<T> {
   let response: Response
   try {
-    response = await fetch(javaApiUrl(path), init)
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(8000) })
   } catch {
-    throw new Error('連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+    throw new Error(offlineMessage)
   }
   const payload = await readEnvelope<T>(response)
   if (response.status === 502 || response.status === 503) {
-    throw new Error('連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+    throw new Error(offlineMessage)
   }
   if (!response.ok || !payload?.success || payload.data === null) {
     throw new Error(payload?.message || `請求失敗（${response.status}）`)
@@ -181,7 +204,7 @@ export function listArtists(query: {
 }) {
   const params = new URLSearchParams({
     page: String(query.page),
-    size: String(query.size ?? 36),
+    size: String(query.size ?? 25),
   })
   if (query.sort) {
     params.set('sort', query.sort)
@@ -204,8 +227,10 @@ export function listArtists(query: {
   if (query.tested) {
     params.set('tested', 'true')
   }
-  return request<PagePayload<PromptArtist>>(`/api/public/prompt-library/artists?${params}`, {
-    headers: query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
+  const personal = Boolean(query.tier || query.saved || query.tested || query.categoryId != null)
+  const send = personal ? request : requestPublic
+  return send<PagePayload<PromptArtist>>(`/api/public/prompt-library/artists?${params}`, {
+    headers: personal && query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
   })
 }
 
@@ -291,7 +316,7 @@ export function listCharacters(query: {
 }) {
   const params = new URLSearchParams({
     page: String(query.page),
-    size: String(query.size ?? 36),
+    size: String(query.size ?? 25),
   })
   if (query.q?.trim()) {
     params.set('q', query.q.trim())
@@ -308,13 +333,15 @@ export function listCharacters(query: {
   for (const value of query.eyeColors ?? []) {
     params.append('eyeColors', value)
   }
-  return request<PagePayload<PromptCharacter>>(`/api/public/prompt-library/characters?${params}`, {
-    headers: query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
+  const personal = query.categoryId != null
+  const send = personal ? request : requestPublic
+  return send<PagePayload<PromptCharacter>>(`/api/public/prompt-library/characters?${params}`, {
+    headers: personal && query.token ? { Authorization: `Bearer ${query.token}` } : undefined,
   })
 }
 
 export function listCharacterFacets() {
-  return request<FacetGroup[]>('/api/public/prompt-library/character-facets')
+  return requestPublic<FacetGroup[]>('/api/public/prompt-library/character-facets')
 }
 
 export type CharacterMark = {
@@ -383,11 +410,11 @@ export function listSeries(query: { q?: string; limit?: number } = {}) {
   if (query.q?.trim()) {
     params.set('q', query.q.trim())
   }
-  return request<PromptSeries[]>(`/api/public/prompt-library/series?${params}`)
+  return requestPublic<PromptSeries[]>(`/api/public/prompt-library/series?${params}`)
 }
 
 export function listModifiers() {
-  return request<ModifierGroup[]>('/api/public/prompt-library/modifiers')
+  return requestPublic<ModifierGroup[]>('/api/public/prompt-library/modifiers')
 }
 
 export type LensTag = {
@@ -407,19 +434,19 @@ export type LensCatalogue = {
 }
 
 export function listLens(includeRestricted = false) {
-  return request<LensCatalogue>(
+  return requestPublic<LensCatalogue>(
     `/api/public/prompt-library/lens?includeRestricted=${includeRestricted ? 'true' : 'false'}`,
   )
 }
 
 export function listStyles(includeRestricted = false) {
-  return request<LensCatalogue>(
+  return requestPublic<LensCatalogue>(
     `/api/public/prompt-library/styles?includeRestricted=${includeRestricted ? 'true' : 'false'}`,
   )
 }
 
 export function listCatalog(type: string, includeRestricted = false) {
-  return request<LensCatalogue>(
+  return requestPublic<LensCatalogue>(
     `/api/public/prompt-library/catalog?type=${encodeURIComponent(type)}&includeRestricted=${includeRestricted ? 'true' : 'false'}`,
   )
 }
@@ -439,6 +466,7 @@ export type DrawRequest = {
   minPopularity?: number
   includeRestricted?: boolean
   rerollSlots?: string[]
+  enabledSlots?: string[]
 }
 
 export type DrawResult = {

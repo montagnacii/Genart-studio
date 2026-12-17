@@ -100,34 +100,33 @@ const FACET_KIND: Record<string, string> = {
 }
 
 const DRAWER_ORDER = [
-  'clothing',
-  'expression',
-  'pose',
-  'appearance',
-  'body',
-  'persona',
-  'composition',
   'camera',
   'style',
+  'persona',
+  'expression',
+  'appearance',
+  'body',
+  'pose',
   'background',
+  'clothing',
   'accessory',
 ] as const
-type DrawerKind = 'artists' | 'characters' | (typeof DRAWER_ORDER)[number]
+type DrawerKind = 'artists' | 'characters' | 'composition' | (typeof DRAWER_ORDER)[number]
 type DrawerView = 'all' | DrawerKind
 const KIND_LABEL: Record<DrawerKind, string> = {
-  artists: 'Artists',
-  characters: 'Characters',
-  clothing: 'Clothing',
-  expression: 'Expression',
-  pose: 'Pose',
-  appearance: 'Appearance',
-  body: 'Body',
-  persona: 'Persona',
-  composition: 'Composition',
-  camera: 'Camera',
-  style: 'Style',
-  background: 'Background',
-  accessory: 'Accessory',
+  artists: '畫師',
+  characters: '角色',
+  camera: CATALOG_LABEL.camera,
+  style: CATALOG_LABEL.style,
+  persona: CATALOG_LABEL.persona,
+  expression: CATALOG_LABEL.expression,
+  appearance: CATALOG_LABEL.appearance,
+  body: CATALOG_LABEL.body,
+  pose: CATALOG_LABEL.pose,
+  background: CATALOG_LABEL.scenery,
+  clothing: CATALOG_LABEL.clothing,
+  accessory: CATALOG_LABEL.accessory,
+  composition: '構圖',
 }
 const DRAW_SLOT_CATEGORY: Record<string, DrawerKind> = {
   character_count: 'composition',
@@ -463,9 +462,19 @@ const pagedPresets = computed(() => {
   return visiblePresets.value.slice(start, start + pageSize.value)
 })
 
-const promptKindsInOrder: DrawerKind[] = ['artists', 'characters', ...DRAWER_ORDER]
+const promptKindsInOrder: DrawerKind[] = ['artists', 'characters', ...DRAWER_ORDER, 'composition']
 
 const promptText = computed(() => orderedPhrases().flatMap(phraseTokens).join(', '))
+
+const drawCharacterEntries = computed(() =>
+  phrasesFor('characters')
+    .filter((item) => !item.muted)
+    .map((item) => ({
+      tag: item.key,
+      name: item.label,
+      tags: item.tokens,
+    })),
+)
 
 const promptKinds = computed(() => {
   const kinds = [
@@ -487,7 +496,7 @@ const promptKinds = computed(() => {
     })),
   ]
   return [
-    { id: 'all' as const, label: 'All', count: kinds.reduce((sum, kind) => sum + kind.count, 0) },
+    { id: 'all' as const, label: '全部', count: kinds.reduce((sum, kind) => sum + kind.count, 0) },
     ...kinds,
   ]
 })
@@ -652,7 +661,7 @@ const addedMaterials = computed(() => {
   }))
   const liveKeys = new Set(orderedPhrases().map((item) => item.key))
   const history = reusableCopies.value
-    .filter((item) => !liveKeys.has(item.id) && !liveKeys.has(item.id.replace(/:(trigger|all)$/, '')))
+    .filter((item) => !liveKeys.has(item.id) && !liveKeys.has(`bundle:${item.id}`) && !liveKeys.has(item.id.replace(/:(trigger|all)$/, '')))
     .map((item) => ({
       id: item.id,
       name: item.name,
@@ -812,8 +821,9 @@ function onPreviewKey(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onPreviewKey)
-  void loadLibrary()
-  void reload()
+  void reload().finally(() => {
+    void loadLibrary()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -1792,12 +1802,42 @@ function characterSelected(tag: string) {
   return pickedCharacters.value.some((item) => item.tag === tag)
 }
 
+function characterModeOn(tag: string, mode: 'prompt' | 'trigger' | 'all') {
+  if (mode === 'prompt') {
+    return characterSelected(tag)
+  }
+  return pickedBundles.value.some((item) => item.id === `character:${tag}:${mode}`)
+}
+
+function characterJoined(tag: string) {
+  return characterModeOn(tag, 'prompt') || characterModeOn(tag, 'trigger') || characterModeOn(tag, 'all')
+}
+
+function characterButtonLabel(tag: string, mode: 'prompt' | 'trigger' | 'all', idle: string) {
+  if (characterModeOn(tag, mode)) {
+    return '✓ 已加入'
+  }
+  if (mode !== 'prompt' && copiedKey.value === `${tag}:${mode}-fail`) {
+    return '複製失敗'
+  }
+  return idle
+}
+
+function clearCharacterAdds(tag: string) {
+  pickedCharacters.value = pickedCharacters.value.filter((item) => item.tag !== tag)
+  pickedBundles.value = pickedBundles.value.filter(
+    (item) => item.id !== `character:${tag}:trigger` && item.id !== `character:${tag}:all`,
+  )
+}
+
 function chooseCharacter(character: PromptCharacter, event?: Event) {
-  if (characterSelected(character.tag)) {
-    pickedCharacters.value = pickedCharacters.value.filter((item) => item.tag !== character.tag)
+  copiedKey.value = ''
+  if (characterModeOn(character.tag, 'prompt')) {
+    clearCharacterAdds(character.tag)
     releaseBadge()
     return
   }
+  clearCharacterAdds(character.tag)
   pickedCharacters.value = [...pickedCharacters.value, {
     tag: character.tag,
     name: character.name,
@@ -2130,22 +2170,31 @@ function openLensPreview(tag: LensTag) {
   previewLens.value = tag
 }
 
-async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | 'all') {
+async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | 'all', event?: Event) {
   const trigger = character.trigger?.trim() || character.tag.replaceAll('_', ' ')
   const text = mode === 'trigger' ? trigger : [trigger, ...(character.tags ?? [])].filter(Boolean).join(', ')
+  const entry: PromptBundle = {
+    id: `character:${character.tag}:${mode}`,
+    name: character.name,
+    tags: splitPromptTags(text),
+    thumb: character.thumbnailUrl,
+    kind: 'characters',
+  }
+  copiedKey.value = ''
+  if (characterModeOn(character.tag, mode)) {
+    clearCharacterAdds(character.tag)
+    releaseBadge()
+  } else {
+    clearCharacterAdds(character.tag)
+    addBundle(entry, event)
+  }
   try {
     await writeClipboard(text)
-    rememberCopy({
-      id: `character:${character.tag}:${mode}`,
-      name: character.name,
-      tags: splitPromptTags(text),
-      thumb: character.thumbnailUrl,
-      kind: 'characters',
-    })
     copiedKey.value = `${character.tag}:${mode}`
   } catch {
     copiedKey.value = `${character.tag}:${mode}-fail`
   }
+  rememberCopy(entry)
   window.clearTimeout(copyTimer)
   copyTimer = window.setTimeout(() => {
     copiedKey.value = ''
@@ -2506,7 +2555,7 @@ async function reload() {
         'artists',
       )
       if (token.value) {
-        await refreshMarks()
+        void refreshMarks()
       } else {
         marks.value = {}
       }
@@ -2525,7 +2574,7 @@ async function reload() {
         'characters',
       )
       if (token.value) {
-        await refreshCharacterMarks()
+        void refreshCharacterMarks()
       } else {
         characterMarks.value = {}
       }
@@ -2871,12 +2920,12 @@ function scrollChips(event: WheelEvent) {
         </RouterLink>
         <div class="nav-stack">
           <div class="nav-actions">
-            <RouterLink class="to-analyze" to="/analyze">Analyze</RouterLink>
+            <RouterLink class="to-analyze" to="/analyze">解析圖片</RouterLink>
             <button class="to-analyze" type="button" :class="{ on: section === 'draw' }" @click="section = 'draw'">構圖抽卡機</button>
           </div>
           <div class="chips category-chips" role="tablist" aria-label="分類瀏覽" @wheel="scrollChips">
-            <button class="primary-chip" type="button" :class="{ on: section === 'artists' }" @click="section = 'artists'">Artists</button>
-            <button class="primary-chip" type="button" :class="{ on: section === 'characters' }" @click="section = 'characters'">Characters</button>
+            <button class="primary-chip" type="button" :class="{ on: section === 'artists' }" @click="section = 'artists'">畫師</button>
+            <button class="primary-chip" type="button" :class="{ on: section === 'characters' }" @click="section = 'characters'">角色</button>
             <button
               v-for="type in CATALOG_TYPES"
               :key="type"
@@ -2902,7 +2951,7 @@ function scrollChips(event: WheelEvent) {
             </button>
             <button v-else type="button" class="guest" aria-label="訪客" @click="openLogin">訪客</button>
             <div v-if="accountOpen && isLoggedIn" class="menu">
-              <p>{{ user?.name }}</p>
+              <p class="account-mail" :title="user?.name">{{ user?.name }}</p>
               <button type="button" @click="logout(); accountOpen = false">登出</button>
             </div>
           </div>
@@ -3149,15 +3198,18 @@ function scrollChips(event: WheelEvent) {
           </div>
           <button v-if="activeFacetChips.length" type="button" class="clear-all" @click="clearFacets">Clear all ✕</button>
         </template>
-        <strong>{{ totalElements.toLocaleString() }} {{ section === 'artists' ? 'artists' : 'characters' }}</strong>
+        <strong v-if="!loading">{{ totalElements.toLocaleString() }} {{ section === 'artists' ? '畫師' : '角色' }}</strong>
       </div>
 
-      <p v-if="error" class="banner">{{ error }}</p>
+      <p v-if="error" class="banner">
+        {{ error }}
+        <button type="button" class="retry" @click="reload">重試</button>
+      </p>
       <p v-else-if="status" class="banner ok">{{ status }}</p>
 
       <main ref="pageTop" class="board">
         <div v-if="section === 'draw'" class="draw-host">
-          <PromptDrawPanel :picked-characters="pickedCharacters" @apply="applyDrawToBasket" />
+          <PromptDrawPanel :picked-characters="drawCharacterEntries" @apply="applyDrawToBasket" />
         </div>
         <div v-else-if="catalogSection" class="draw-host catalog-host">
           <TagCategoryView
@@ -3167,7 +3219,7 @@ function scrollChips(event: WheelEvent) {
           />
         </div>
         <template v-else>
-        <div v-if="!catalogEmpty" class="pager-row">
+        <div v-if="!loading && !catalogEmpty" class="pager-row">
           <div class="page-tools">
             <span>PER PAGE</span>
             <button
@@ -3191,7 +3243,10 @@ function scrollChips(event: WheelEvent) {
             @go="goToPage"
           />
         </div>
-        <p v-if="loading" class="empty">正在讀取圖庫…</p>
+        <div v-if="loading && (section === 'artists' || section === 'characters')" class="masonry skeleton-grid" aria-hidden="true">
+          <article v-for="slot in pageSize" :key="slot" class="card skeleton-card"></article>
+        </div>
+        <p v-else-if="loading" class="empty">正在讀取圖庫…</p>
         <p v-else-if="catalogEmpty && (section === 'artists' || section === 'characters')" class="empty solo">{{ emptyCatalogText }}</p>
 
         <div v-else-if="section === 'artists'" class="masonry">
@@ -3262,7 +3317,7 @@ function scrollChips(event: WheelEvent) {
             v-for="character in characters"
             :key="character.tag"
             class="card"
-            :class="{ picked: characterSelected(character.tag), 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
+            :class="{ picked: characterJoined(character.tag), 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
           >
             <div class="frame">
               <LibraryThumb
@@ -3274,11 +3329,11 @@ function scrollChips(event: WheelEvent) {
                   <span>{{ character.seriesName || character.seriesTag }}</span>
                   <span>{{ (character.count ?? 0).toLocaleString() }} 張</span>
                   <div class="placeholder-actions">
-                    <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
-                      {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
+                    <button type="button" @click.stop="copyCharacterText(character, 'trigger', $event)">
+                      {{ characterButtonLabel(character.tag, 'trigger', '複製 Trigger') }}
                     </button>
-                    <button type="button" @click.stop="copyCharacterText(character, 'all')">
-                      {{ copiedKey === `${character.tag}:all` ? '已複製' : copiedKey === `${character.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
+                    <button type="button" @click.stop="copyCharacterText(character, 'all', $event)">
+                      {{ characterButtonLabel(character.tag, 'all', '複製 Trigger + tags') }}
                     </button>
                   </div>
                 </div>
@@ -3295,14 +3350,14 @@ function scrollChips(event: WheelEvent) {
                   >{{ item }}</span>
                 </div>
                 <div class="ov-actions">
-                  <button type="button" @click.stop="chooseCharacter(character, $event)">
-                    {{ characterSelected(character.tag) ? '✓ 已加入' : '加入 Prompt' }}
+                  <button class="act-prompt" type="button" @click.stop="chooseCharacter(character, $event)">
+                    {{ characterButtonLabel(character.tag, 'prompt', '加入 Prompt') }}
                   </button>
-                  <button type="button" @click.stop="copyCharacterText(character, 'trigger')">
-                    {{ copiedKey === `${character.tag}:trigger` ? '已複製' : copiedKey === `${character.tag}:trigger-fail` ? '複製失敗' : 'Trigger' }}
+                  <button class="act-trigger" type="button" @click.stop="copyCharacterText(character, 'trigger', $event)">
+                    {{ characterButtonLabel(character.tag, 'trigger', 'Trigger') }}
                   </button>
-                  <button type="button" @click.stop="copyCharacterText(character, 'all')">
-                    {{ copiedKey === `${character.tag}:all` ? '已複製' : copiedKey === `${character.tag}:all-fail` ? '複製失敗' : 'Trigger + tags' }}
+                  <button class="act-all" type="button" @click.stop="copyCharacterText(character, 'all', $event)">
+                    {{ characterButtonLabel(character.tag, 'all', 'Trigger + tags') }}
                   </button>
                 </div>
               </div>
@@ -3805,14 +3860,14 @@ function scrollChips(event: WheelEvent) {
           <span>{{ previewCharacter.seriesName || previewCharacter.tag }}</span>
         </figcaption>
         <div class="preview-actions">
-          <button type="button" @click="copyCharacterText(previewCharacter, 'trigger')">
-            {{ copiedKey === `${previewCharacter.tag}:trigger` ? '已複製' : copiedKey === `${previewCharacter.tag}:trigger-fail` ? '複製失敗' : '複製 Trigger' }}
+          <button type="button" @click="copyCharacterText(previewCharacter, 'trigger', $event)">
+            {{ characterButtonLabel(previewCharacter.tag, 'trigger', '複製 Trigger') }}
           </button>
-          <button v-if="!hasThumbnail(previewCharacter.thumbnailUrl)" type="button" @click="copyCharacterText(previewCharacter, 'all')">
-            {{ copiedKey === `${previewCharacter.tag}:all` ? '已複製' : copiedKey === `${previewCharacter.tag}:all-fail` ? '複製失敗' : '複製 Trigger + tags' }}
+          <button v-if="!hasThumbnail(previewCharacter.thumbnailUrl)" type="button" @click="copyCharacterText(previewCharacter, 'all', $event)">
+            {{ characterButtonLabel(previewCharacter.tag, 'all', '複製 Trigger + tags') }}
           </button>
           <button type="button" @click="chooseCharacter(previewCharacter, $event)">
-            {{ characterSelected(previewCharacter.tag) ? '✓ 已加入' : '加入 Prompt' }}
+            {{ characterButtonLabel(previewCharacter.tag, 'prompt', '加入 Prompt') }}
           </button>
         </div>
       </figure>
@@ -4426,16 +4481,69 @@ function scrollChips(event: WheelEvent) {
   white-space: nowrap;
 }
 
-.avatar {
+.account .avatar {
+  border: 2px solid var(--ink-dark);
   background: var(--sunlight-gold);
   color: var(--ink-dark);
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 0 3px rgba(229, 185, 107, 0.55);
 }
 
-.menu {
-  top: 48px;
+.account .avatar:hover,
+.account .avatar:focus-visible {
+  background: #efc98a;
+  color: #111;
+}
+
+.account .menu {
+  top: 52px;
   right: 0;
-  width: 180px;
+  width: max-content;
+  min-width: 168px;
+  max-width: 260px;
+  padding: 8px;
+  border: 1px solid rgba(30, 36, 32, 0.08);
+  border-radius: 18px;
+  background: #fffdf8;
+  box-shadow: 0 16px 40px rgba(30, 36, 32, 0.08);
+}
+
+.account-mail {
+  margin: 0;
+  padding: 8px 10px 6px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account .menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account .menu button:hover,
+.account .menu button:focus-visible {
+  background: rgba(229, 185, 107, 0.28);
+}
+
+.account .menu button:focus-visible {
+  outline: 2px solid var(--sunlight-gold);
+  outline-offset: 1px;
 }
 
 .to-analyze {
@@ -4812,26 +4920,41 @@ function scrollChips(event: WheelEvent) {
 }
 
 .ov-actions {
-  display: grid;
+  display: flex;
   flex: none;
-  grid-template-columns: 1fr 1fr;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: 4px;
-}
-
-.ov-actions button:last-child {
-  grid-column: 1 / -1;
+  margin-right: -32px;
 }
 
 .ov-actions button {
+  min-width: 0;
   border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: 999px;
   background: rgba(17, 17, 17, 0.28);
   padding: 0 8px;
   color: #fff;
   font-size: 12px;
-  line-height: 24px;
+  line-height: 22px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.ov-actions .act-prompt {
+  flex: 1.45 1 0;
+}
+
+.ov-actions .act-trigger {
+  flex: 0.8 1 0;
+}
+
+.ov-actions .act-all {
+  flex: 1 1 100%;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 28px;
+  background: rgba(17, 17, 17, 0.5);
 }
 
 .ov-actions button:hover {
@@ -4885,7 +5008,10 @@ function scrollChips(event: WheelEvent) {
 
 .preview-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+  width: 100%;
 }
 
 .preview-actions button {
@@ -6334,8 +6460,28 @@ function scrollChips(event: WheelEvent) {
   font-size: 13px;
 }
 
-.empty {
-  color: var(--ink-muted);
+.skeleton-card {
+  min-height: 220px;
+  background: linear-gradient(90deg, rgba(30, 36, 32, 0.06), rgba(30, 36, 32, 0.12), rgba(30, 36, 32, 0.06));
+  background-size: 200% 100%;
+  animation: skeleton 1.2s ease-in-out infinite;
+}
+
+.retry {
+  margin-left: 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@keyframes skeleton {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+.empty {  color: var(--ink-muted);
 }
 
 .board:has(.empty.solo) {

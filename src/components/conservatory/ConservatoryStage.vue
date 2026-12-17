@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { defineAsyncComponent, onMounted, onUnmounted } from 'vue'
+import { useAuth } from '@/composables/useAuth'
 import { useArchive } from '@/composables/useArchive'
 import { useConservatoryLayout } from '@/composables/useConservatoryLayout'
 import { useEquirectLook } from '@/composables/useEquirectLook'
@@ -17,6 +18,8 @@ import PlaqueModal from './PlaqueModal.vue'
 import PromptIndexModal from './PromptIndexModal.vue'
 
 const archive = useArchive()
+const { isAdmin } = useAuth()
+const HallLightAdmin = defineAsyncComponent(() => import('./HallLightAdmin.vue'))
 const hardcover = useHardcoverSession()
 const { cssVars } = useConservatoryLayout()
 const { look, resetView, resetLookSession } = useEquirectLook()
@@ -49,7 +52,7 @@ onUnmounted(() => {
   <div
     id="conservatory-world"
     class="world"
-    :class="{ still: !archive.ambientMotion.value }"
+    :class="{ still: !archive.ambientMotion.value, booting: !look.ready }"
     :style="cssVars"
   >
     <PanoramaSphere :key="panoramaSrc" :src="panoramaSrc" />
@@ -72,6 +75,7 @@ onUnmounted(() => {
     <AllWorksModal />
     <PromptIndexModal />
     <PlaqueModal />
+    <HallLightAdmin v-if="isAdmin" />
     <p v-if="archive.toast.value" class="toast">{{ archive.toast.value }}</p>
   </div>
 </template>
@@ -84,6 +88,10 @@ onUnmounted(() => {
   overflow: hidden;
   background: var(--bg-void);
   color: var(--paper-cream);
+}
+
+.world.booting {
+  background: #e7d3b4;
 }
 
 .veil {

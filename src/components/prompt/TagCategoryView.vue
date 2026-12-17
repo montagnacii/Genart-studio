@@ -111,6 +111,8 @@ const groupCounts = computed(() => {
   }))
 })
 
+const catalogTotal = computed(() => groupCounts.value.reduce((sum, group) => sum + group.count, 0))
+
 const totalElements = computed(() => visible.value.length)
 const totalPages = computed(() => (totalElements.value === 0 ? 0 : Math.ceil(totalElements.value / pageSize.value)))
 const paged = computed(() => {
@@ -309,7 +311,7 @@ function setPageSize(next: (typeof pageSizes)[number]) {
         <div class="facet-list">
           <button type="button" class="facet-option" :class="{ on: !groupFilter }" @click="groupFilter = ''; page = 1">
             <span>全部</span>
-            <em>{{ totalElements.toLocaleString() }}</em>
+            <em>{{ catalogTotal.toLocaleString() }}</em>
           </button>
           <button
             v-if="favorites.length"
@@ -400,9 +402,10 @@ function setPageSize(next: (typeof pageSizes)[number]) {
             </div>
           </div>
           <div class="meta">
-            <strong :title="tag.tagEn">{{ promptText(tag) }}</strong>
-            <span>{{ tag.labelZh }}</span>
-            <em>熱度 {{ (tag.popularity ?? 0).toLocaleString() }}</em>
+            <div>
+              <strong :title="tag.tagEn">{{ promptText(tag) }}</strong>
+              <span>{{ tag.labelZh }} · {{ (tag.popularity ?? 0).toLocaleString() }}</span>
+            </div>
           </div>
         </article>
       </div>
@@ -691,15 +694,36 @@ function setPageSize(next: (typeof pageSizes)[number]) {
 }
 
 .meta {
-  display: grid;
-  gap: 2px;
-  padding: 8px 4px 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 2px 0;
 }
 
-.meta em {
-  font-style: normal;
-  font-size: 14px;
-  font-weight: 600;
+.meta > div {
+  min-width: 0;
+  width: 100%;
+}
+
+.meta strong {
+  display: block;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.meta span {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sheet {

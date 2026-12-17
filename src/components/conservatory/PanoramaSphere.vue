@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import * as THREE from 'three'
-import { ALIGN_YAW, useEquirectLook } from '@/composables/useEquirectLook'
+import { ALIGN_YAW, lookTuning, useEquirectLook } from '@/composables/useEquirectLook'
+import { useHallLight } from '@/composables/useHallLight'
+import { hallFragmentShader, hallVertexShader } from '@/lighting/hallRelightShader'
 import { useArchive } from '@/composables/useArchive'
 import { useSceneHotspots } from '@/composables/useSceneHotspots'
 import { sceneHotspots } from '@/data/hotspots'
@@ -17,8 +19,10 @@ const props = withDefaults(
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const hovering = ref(false)
+const fallback = ref(false)
 const { look, setReady, beginIntro, resetView, nudge, zoom, step, prefersReducedMotion } =
   useEquirectLook()
+const hall = useHallLight()
 const archive = useArchive()
 const hotspots = useSceneHotspots()
 
@@ -28,6 +32,10 @@ let camera: THREE.PerspectiveCamera | null = null
 let panoGroup: THREE.Group | null = null
 let mesh: THREE.Mesh | null = null
 let texture: THREE.Texture | null = null
+let mapA: THREE.Texture | null = null
+let mapB: THREE.Texture | null = null
+let uniforms: Record<string, { value: unknown }> | null = null
+let portraitApplied = false
 let frame = 0
 let lastTime = 0
 let resizeObserver: ResizeObserver | null = null
@@ -47,10 +55,10 @@ function uvToLocal(u: number, v: number, radius: number) {
   return new THREE.Vector3(ring * Math.cos(phi), Math.cos(theta) * radius, ring * Math.sin(phi))
 }
 
-function resizeToGpuLimit(image: HTMLImageElement, maxSize: number) {
+function resizeToGpuLimit(image: HTMLImageElement, maxSize: number, capSize = 4096) {
   let width = image.naturalWidth
   let height = image.naturalHeight
-  const cap = Math.min(maxSize, 4096)
+  const cap = Math.min(maxSize, capSize)
   if (width > cap) {
     height = Math.round((height * cap) / width)
     width = cap
@@ -69,7 +77,7 @@ function resizeToGpuLimit(image: HTMLImageElement, maxSize: number) {
   return sheet
 }
 
-async function loadTexture(gl: WebGLRenderingContext, anisotropy: number) {
+async function loadTexture(gl: WebGLRenderingContext, capSize = 4096) {
   const image = new Image()
   image.decoding = 'async'
   image.src = props.src
@@ -78,17 +86,80 @@ async function loadTexture(gl: WebGLRenderingContext, anisotropy: number) {
     image.onerror = () => reject(new Error(`Panorama missing: ${props.src}`))
   })
   const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
-  const source = resizeToGpuLimit(image, maxSize)
+  const source = resizeToGpuLimit(image, maxSize, capSize)
   const map = new THREE.CanvasTexture(source)
-  map.colorSpace = THREE.SRGBColorSpace
+  map.colorSpace = THREE.NoColorSpace
   map.wrapS = THREE.RepeatWrapping
   map.wrapT = THREE.ClampToEdgeWrapping
-  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.minFilter = THREE.LinearFilter
   map.magFilter = THREE.LinearFilter
-  map.generateMipmaps = true
-  map.anisotropy = anisotropy
+  map.generateMipmaps = false
+  map.anisotropy = 1
   map.needsUpdate = true
   return map
+}
+
+function createLightUniforms(color: THREE.Texture, windows: THREE.Texture, normals: THREE.Texture) {
+  return {
+    uTex: { value: color },
+    uMapA: { value: windows },
+    uMapB: { value: normals },
+    uTime: { value: 0 },
+    uAmb: { value: new THREE.Vector3() },
+    uSunCol: { value: new THREE.Vector3() },
+    uSunI: { value: 1 },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uWinCol: { value: new THREE.Vector3() },
+    uWinI: { value: 1 },
+    uLampI: { value: 0 },
+    uLampCol: { value: new THREE.Vector3(1, 0.62, 0.3) },
+    uExposure: { value: 1 },
+    uSat: { value: 1 },
+    uShaft: { value: 0 },
+    uPatchKeep: { value: 1 },
+    uDust: { value: 1 },
+    uHaze: { value: new THREE.Vector3() },
+    uHazeI: { value: 0 },
+    uView: { value: 0 },
+    uDelight: { value: new THREE.Vector3(0.58, 0.2, 1.05) },
+    uWrap: { value: 0.65 },
+    uDiffPow: { value: 1.35 },
+    uNormalK: { value: 0.85 },
+    uHaloK: { value: 3.4 },
+    uHaloGlow: { value: 0.24 },
+    uHaloR: { value: 0.011 },
+    uWinEm: { value: 1.12 },
+    uLampEm: { value: 1.75 },
+    uSpecK: { value: 0.35 },
+    uShaftK: { value: 0.3 },
+    uVig: { value: 0.2 },
+  }
+}
+
+async function loadRelightMaps() {
+  const loader = new THREE.TextureLoader()
+  const load = (url: string) => new Promise<THREE.Texture>((resolve, reject) => {
+    loader.load(url, resolve, undefined, () => reject(new Error(url)))
+  })
+  try {
+    const [windows, normals] = await Promise.all([
+      load('/conservatory/relight/map-a.webp'),
+      load('/conservatory/relight/map-b.webp'),
+    ])
+    for (const map of [windows, normals]) {
+      map.colorSpace = THREE.NoColorSpace
+      map.wrapS = THREE.RepeatWrapping
+      map.wrapT = THREE.ClampToEdgeWrapping
+      map.generateMipmaps = false
+      map.minFilter = THREE.LinearFilter
+      map.magFilter = THREE.LinearFilter
+      map.anisotropy = 1
+      map.needsUpdate = true
+    }
+    return { a: windows, b: normals }
+  } catch {
+    return null
+  }
 }
 
 function buildHotspots(group: THREE.Group) {
@@ -143,6 +214,12 @@ function fitRenderer() {
   const node = canvasRef.value
   const width = Math.max(1, node.clientWidth)
   const height = Math.max(1, node.clientHeight)
+  if (!portraitApplied && width < 760 && height > width) {
+    portraitApplied = true
+    lookTuning.fovMax = Math.max(lookTuning.fovMax, 100)
+    look.fov = Math.max(look.fov, 94)
+    look.targetFov = Math.max(look.targetFov, 94)
+  }
   renderer.setSize(width, height, false)
   camera.aspect = width / height
   camera.updateProjectionMatrix()
@@ -193,11 +270,64 @@ function updateCaption(id: string | null) {
   hotspots.placeCaption(x, y, true)
 }
 
+function paintLight(now: number) {
+  if (!uniforms) {
+    return
+  }
+  const light = hall.sample
+  const globals = hall.document.global
+  const sun = hall.sunDir
+  const dust = archive.ambientMotion.value && !hall.reducedMotion
+  const setVec = (key: string, value: [number, number, number]) => {
+    const uniform = uniforms?.[key]?.value
+    if (uniform instanceof THREE.Vector3) {
+      uniform.set(value[0], value[1], value[2])
+    }
+  }
+  const setNum = (key: string, value: number) => {
+    const slot = uniforms?.[key]
+    if (slot) {
+      slot.value = value
+    }
+  }
+  setVec('uAmb', light.amb)
+  setVec('uSunCol', light.sun)
+  setVec('uSunDir', sun)
+  setVec('uWinCol', light.win)
+  setVec('uLampCol', globals.lampCol)
+  setVec('uHaze', light.haze)
+  setVec('uDelight', [globals.delightGain, globals.delightFloor, globals.delightCurve])
+  setNum('uSunI', light.sunI)
+  setNum('uWinI', light.winI)
+  setNum('uLampI', light.lamp)
+  setNum('uExposure', light.exp)
+  setNum('uSat', light.sat)
+  setNum('uShaft', light.shaft)
+  setNum('uPatchKeep', light.patch)
+  setNum('uHazeI', light.hazeI)
+  setNum('uDust', dust ? 1 : 0)
+  setNum('uTime', now / 1000)
+  setNum('uView', globals.view)
+  setNum('uWrap', globals.wrap)
+  setNum('uDiffPow', globals.diffPow)
+  setNum('uNormalK', globals.normalK)
+  setNum('uHaloK', globals.haloK)
+  setNum('uHaloGlow', globals.haloGlow)
+  setNum('uHaloR', globals.haloR)
+  setNum('uWinEm', globals.winEm)
+  setNum('uLampEm', globals.lampEm)
+  setNum('uSpecK', globals.specK)
+  setNum('uShaftK', globals.shaftK)
+  setNum('uVig', globals.vig)
+}
+
 function tick(now: number) {
   const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016)
   lastTime = now
   step(dt)
+  hall.tick(dt)
   applyLook()
+  paintLight(now)
   const pulse = 0.16 + Math.sin(now * 0.004) * 0.08
   for (const [id, glow] of glowMeshes) {
     const material = glow.material
@@ -278,7 +408,7 @@ function onPointerMove(event: PointerEvent) {
   dragTravel += Math.hypot(dx, dy)
   const width = Math.max(1, canvasRef.value.clientWidth)
   const yawScale = (look.fov * Math.PI) / 180
-  nudge((-dx / width) * yawScale * 1.65, (dy / width) * yawScale * 1.15)
+  nudge((-dx / width) * yawScale * lookTuning.dragK, (dy / width) * yawScale * lookTuning.pitchDrag)
 }
 
 function onPointerUp(event: PointerEvent) {
@@ -328,15 +458,20 @@ onMounted(async () => {
     return
   }
 
-  renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: false,
-    powerPreference: 'high-performance',
-  })
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    })
+  } catch {
+    fallback.value = true
+    return
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.setClearColor(0x0f1713, 1)
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace
+  renderer.setClearColor(0xe7d3b4, 1)
 
   scene = new THREE.Scene()
   camera = new THREE.PerspectiveCamera(look.fov, 1, 0.1, 10)
@@ -350,6 +485,7 @@ onMounted(async () => {
   geometry.scale(-1, 1, 1)
   const material = new THREE.MeshBasicMaterial({ color: 0x0f1713 })
   mesh = new THREE.Mesh(geometry, material)
+  mesh.frustumCulled = false
   panoGroup.add(mesh)
   buildHotspots(panoGroup)
 
@@ -372,8 +508,10 @@ onMounted(async () => {
   requestAnimationFrame(fitRenderer)
 
   try {
+    void hall.loadSettings()
     const gl = renderer.getContext()
-    texture = await loadTexture(gl, renderer.capabilities.getMaxAnisotropy())
+    const capSize = canvas.clientWidth < 900 ? 2048 : 4096
+    texture = await loadTexture(gl, capSize)
     if (!renderer || !mesh) {
       texture.dispose()
       return
@@ -382,9 +520,26 @@ onMounted(async () => {
     material.color.set(0xffffff)
     material.needsUpdate = true
     renderer.initTexture(texture)
+    const maps = await loadRelightMaps()
+    if (maps && mesh) {
+      mapA = maps.a
+      mapB = maps.b
+      uniforms = createLightUniforms(texture, mapA, mapB)
+      const shader = new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: hallVertexShader,
+        fragmentShader: hallFragmentShader,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      mesh.frustumCulled = false
+      mesh.material = shader
+      material.dispose()
+    }
     setReady(true)
     beginIntro()
   } catch {
+    fallback.value = true
     setReady(false)
   }
 
@@ -430,6 +585,8 @@ onUnmounted(() => {
     }
   }
   texture?.dispose()
+  mapA?.dispose()
+  mapB?.dispose()
   renderer?.dispose()
   renderer = null
   scene = null
@@ -444,10 +601,12 @@ onUnmounted(() => {
   <canvas
     ref="canvasRef"
     class="sphere"
-    :class="{ hovering }"
+    :class="{ hovering, ready: look.ready }"
     tabindex="0"
     aria-label="藤生圖書館 360 度環視"
   ></canvas>
+  <img v-if="fallback" class="fallback" :src="src" alt="" />
+  <div v-if="!look.ready && !fallback" class="boot">正在展開環景</div>
 </template>
 
 <style scoped>
@@ -460,6 +619,34 @@ onUnmounted(() => {
   height: 100%;
   touch-action: none;
   cursor: grab;
+  opacity: 0;
+}
+
+.sphere.ready {
+  opacity: 1;
+  transition: opacity 0.7s ease;
+}
+
+.fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.boot {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  background: #e7d3b4;
+  color: #6a4a2e;
+  font-family: 'Noto Serif TC', serif;
+  letter-spacing: 0.18em;
+  pointer-events: none;
 }
 
 .sphere:active {

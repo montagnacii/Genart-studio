@@ -6,7 +6,7 @@ import brandLogo from '@/assets/brand-logo.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
 const navGroups = [
-  { label: '待審查', items: [{ label: 'About', to: '/about' }, { label: 'Gallery', to: '/gallery' }] },
+  { label: '待審查', items: [{ label: 'About', to: '/about' }] },
   { label: '作品區', items: [{ label: '提示詞庫', to: '/prompts' }, { label: '作品閱覽', to: '/works' }] },
   { label: '圖片處理', items: [{ label: '我的圖庫', to: '/library' }, { label: '圖片解析', to: '/analyze' }] },
   { label: '展示', items: [{ label: '逐筆繪製', to: '/lab/stroke-paint' }, { label: '立體精裝', to: '/lab/hardcover-book' }] },
@@ -32,6 +32,7 @@ function toggleDropdown(name: string) {
 <template>
   <header class="navbar" :class="{ overlay: isHome }">
     <div class="navbar-inner">
+      <span class="panel-ticks" aria-hidden="true"></span>
       <RouterLink class="brand" to="/" aria-label="Genart-Studio" @click="closeMenu">
         <img :src="brandLogo" alt="">
       </RouterLink>
@@ -39,7 +40,7 @@ function toggleDropdown(name: string) {
       <nav id="site-menu" class="nav-links" :class="{ open: isMenuOpen }">
         <div v-for="group in navGroups" :key="group.label" class="nav-group" :class="{ expanded: openDropdown === group.label }">
           <button class="nav-group-trigger" type="button" :aria-expanded="openDropdown === group.label" @click="toggleDropdown(group.label)">
-            {{ group.label }} <span aria-hidden="true">⌄</span>
+            {{ group.label }} <span class="caret" aria-hidden="true"></span>
           </button>
           <div class="nav-dropdown">
             <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" @click="closeMenu">{{ item.label }}</RouterLink>
@@ -78,9 +79,8 @@ function toggleDropdown(name: string) {
   position: sticky;
   top: 0;
   z-index: 10;
-  border-bottom: 1px solid var(--color-border);
-  background: rgba(18, 18, 18, 0.92);
-  backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(196, 146, 74, 0.16);
+  background: #090b0d;
 }
 
 .navbar.overlay {
@@ -94,14 +94,45 @@ function toggleDropdown(name: string) {
 }
 
 .navbar-inner {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   width: min(var(--content-width), calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 0.9rem 0;
+  margin: 0.42rem auto;
+  padding: 0.42rem 0.7rem;
+  border: 1px solid rgba(196, 146, 74, 0.34);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent 46%),
+    #101216;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+.panel-ticks {
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(#e0b56a, #e0b56a) 0 0 / 11px 1.5px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 0 0 / 1.5px 11px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 100% 0 / 11px 1.5px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 100% 0 / 1.5px 11px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 0 100% / 11px 1.5px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 0 100% / 1.5px 11px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 100% 100% / 11px 1.5px no-repeat,
+    linear-gradient(#e0b56a, #e0b56a) 100% 100% / 1.5px 11px no-repeat;
+}
+
+.panel-ticks::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  bottom: -1px;
+  width: 36px;
+  height: 1.5px;
+  background: #e0b56a;
 }
 
 .brand {
@@ -142,30 +173,74 @@ function toggleDropdown(name: string) {
 .nav-group { position: relative; }
 
 .nav-group-trigger {
+  position: relative;
   display: flex;
-  gap: 0.45rem;
+  gap: 0.5rem;
   align-items: center;
-  padding: 0.55rem 0.7rem;
-  border: 0;
+  padding: 0.42rem 0.62rem;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--color-text);
+  color: rgba(244, 241, 234, 0.72);
+  letter-spacing: 0.14em;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
+.caret {
+  display: block;
+  flex: none;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-right: 1px solid var(--color-accent);
+  border-bottom: 1px solid var(--color-accent);
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.nav-group.expanded .caret {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.nav-group-trigger::after {
+  content: "";
+  position: absolute;
+  right: 0.55rem;
+  bottom: 0.22rem;
+  left: 0.55rem;
+  height: 1px;
+  background: var(--color-accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 180ms ease;
+}
+
 .nav-group-trigger:hover,
-.nav-group.expanded .nav-group-trigger { color: var(--color-accent); }
+.nav-group.expanded .nav-group-trigger {
+  border-color: rgba(196, 146, 74, 0.4);
+  background: rgba(196, 146, 74, 0.08);
+  color: var(--color-heading);
+}
+
+.nav-group-trigger:hover::after,
+.nav-group.expanded .nav-group-trigger::after {
+  transform: scaleX(1);
+}
+
+.nav-group-trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
 
 .nav-dropdown {
   position: absolute;
-  top: calc(100% + 0.4rem);
+  top: calc(100% + 0.45rem);
   left: 0;
   display: none;
-  min-width: 9rem;
-  padding: 0.45rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.7rem;
-  background: rgba(18, 18, 18, 0.97);
-  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.3);
+  min-width: 9.4rem;
+  padding: 0.35rem;
+  border: 1px solid rgba(196, 146, 74, 0.38);
+  border-radius: 2px;
+  background: #101216;
+  box-shadow: 0 0.8rem 1.8rem rgba(0, 0, 0, 0.38);
 }
 
 .nav-group:hover .nav-dropdown,
@@ -173,24 +248,66 @@ function toggleDropdown(name: string) {
 .nav-group.expanded .nav-dropdown { display: flex; flex-direction: column; }
 
 .nav-dropdown a {
-  padding: 0.55rem 0.65rem;
-  border-radius: 0.4rem;
-  color: var(--color-text);
+  padding: 0.48rem 0.6rem;
+  border-radius: 1px;
+  color: rgba(244, 241, 234, 0.78);
+  letter-spacing: 0.04em;
+  font-size: 0.86rem;
 }
 
 .nav-dropdown a.router-link-active,
-.nav-dropdown a:hover,
+.nav-dropdown a:hover {
+  background: rgba(196, 146, 74, 0.1);
+  color: var(--color-accent);
+}
+
 .brand.router-link-exact-active,
 .brand:hover {
   color: var(--color-accent);
 }
 
+.navbar :deep(.account-button) {
+  border-color: rgba(196, 146, 74, 0.4);
+  border-radius: 2px;
+  background: rgba(196, 146, 74, 0.06);
+}
+
+.navbar :deep(.account-button:hover),
+.navbar :deep(.account-button:focus-visible) {
+  border-color: rgba(224, 181, 106, 0.72);
+  background: rgba(196, 146, 74, 0.12);
+}
+
+.navbar :deep(.avatar) {
+  border-radius: 2px;
+}
+
+.navbar :deep(.account-name) {
+  letter-spacing: 0.03em;
+  font-size: 0.78rem;
+}
+
+.navbar :deep(.account-dropdown) {
+  border-color: rgba(196, 146, 74, 0.38);
+  border-radius: 2px;
+  background: #101216;
+}
+
+.nav-login {
+  border: 1px solid rgba(196, 146, 74, 0.4);
+  border-radius: 2px;
+  background: rgba(196, 146, 74, 0.06);
+  letter-spacing: 0.12em;
+}
+
 .menu-toggle {
   display: none;
   padding: 0.4rem 0.7rem;
-  border: 1px solid var(--color-border);
+  border: 1px solid rgba(196, 146, 74, 0.4);
+  border-radius: 2px;
   background: transparent;
   color: var(--color-heading);
+  letter-spacing: 0.12em;
 }
 
 @media (max-width: 719px) {
@@ -208,11 +325,10 @@ function toggleDropdown(name: string) {
 
   .nav-links.open {
     display: flex;
-    padding: 1rem;
-    border: 1px solid var(--color-border);
-    border-radius: 1rem;
-    background: rgba(18, 18, 18, 0.95);
-    backdrop-filter: blur(12px);
+    padding: 0.45rem;
+    border: 1px solid rgba(196, 146, 74, 0.34);
+    border-radius: 2px;
+    background: #101216;
   }
 
   .nav-group { width: 100%; }
@@ -222,7 +338,7 @@ function toggleDropdown(name: string) {
     display: none;
     margin: 0.1rem 0 0.45rem 0.7rem;
     border: 0;
-    border-left: 1px solid var(--color-border);
+    border-left: 1px solid rgba(196, 146, 74, 0.38);
     border-radius: 0;
     background: transparent;
     box-shadow: none;
@@ -230,5 +346,12 @@ function toggleDropdown(name: string) {
   .nav-group:hover .nav-dropdown,
   .nav-group:focus-within .nav-dropdown { display: none; }
   .nav-group.expanded .nav-dropdown { display: flex; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-group-trigger::after,
+  .caret {
+    transition: none;
+  }
 }
 </style>

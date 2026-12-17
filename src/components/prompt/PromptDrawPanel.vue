@@ -15,10 +15,32 @@ const CORE_SLOTS = [
   { id: 'art_style', label: '畫風' },
 ] as const
 
+type CoreSlotId = (typeof CORE_SLOTS)[number]['id']
+
+const SLOT_IDS = CORE_SLOTS.map((slot) => slot.id)
+const SLOT_KEY = 'genart.prompt.draw.enabledSlots'
 const THEME_PROP = 'theme_prop'
 
+function loadEnabledSlots(): CoreSlotId[] {
+  try {
+    const raw = localStorage.getItem(SLOT_KEY)
+    if (!raw) {
+      return [...SLOT_IDS]
+    }
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) {
+      return [...SLOT_IDS]
+    }
+    const allowed = new Set<string>(SLOT_IDS)
+    const next = parsed.filter((id): id is CoreSlotId => typeof id === 'string' && allowed.has(id))
+    return [...new Set(next)]
+  } catch {
+    return [...SLOT_IDS]
+  }
+}
+
 const props = defineProps<{
-  pickedCharacters: { tag: string; name: string }[]
+  pickedCharacters: { tag: string; name: string; tags: string[] }[]
 }>()
 
 const emit = defineEmits<{
@@ -29,6 +51,7 @@ const characterTags = ref(localStorage.getItem('genart.prompt.draw.character') |
 const characterLocked = ref(localStorage.getItem('genart.prompt.draw.characterLocked') === 'on')
 const themePrompt = ref('')
 const minPopularity = ref(Number(localStorage.getItem('genart.prompt.draw.minPopularity') || '1000') === 5000 ? 5000 : 1000)
+const enabledIds = ref<CoreSlotId[]>(loadEnabledSlots())
 const locked = ref<Record<string, boolean>>({})
 const bySlot = ref<Record<string, DrawSlot>>({})
 const themeProp = ref<DrawSlot | null>(null)
@@ -48,15 +71,22 @@ watch(characterLocked, (value) => {
 watch(minPopularity, (value) => {
   localStorage.setItem('genart.prompt.draw.minPopularity', String(value))
 })
+watch(enabledIds, (value) => {
+  localStorage.setItem(SLOT_KEY, JSON.stringify(value))
+}, { deep: true })
+
+const activeSlots = computed(() => CORE_SLOTS.filter((slot) => enabledIds.value.includes(slot.id)))
+const idleSlots = computed(() => CORE_SLOTS.filter((slot) => !enabledIds.value.includes(slot.id)))
 
 const cards = computed(() => {
-  const rows: { id: string; label: string; tag: DrawSlot | null }[] = CORE_SLOTS.map((slot) => ({
+  const rows: { id: string; label: string; tag: DrawSlot | null; removable: boolean }[] = activeSlots.value.map((slot) => ({
     id: slot.id,
     label: slot.label,
     tag: bySlot.value[slot.id] ?? null,
+    removable: true,
   }))
   if (themeProp.value) {
-    rows.push({ id: THEME_PROP, label: '主題道具', tag: themeProp.value })
+    rows.push({ id: THEME_PROP, label: '主題道具', tag: themeProp.value, removable: false })
   }
   return rows
 })
@@ -82,7 +112,7 @@ const assembled = computed(() => {
   for (const piece of characterTags.value.split(',')) {
     push(piece)
   }
-  for (const slot of CORE_SLOTS) {
+  for (const slot of activeSlots.value) {
     push(bySlot.value[slot.id]?.tagEn)
   }
   push(themeProp.value?.tagEn)
@@ -101,7 +131,7 @@ function sourceLabel(source: DrawSlot['source'] | undefined) {
 
 function lockedSlotsPayload(except?: string) {
   const next: Record<string, string> = {}
-  for (const slot of CORE_SLOTS) {
+  for (const slot of activeSlots.value) {
     const tag = bySlot.value[slot.id]
     if (slot.id !== except && locked.value[slot.id] && tag) {
       next[slot.id] = tag.tagEn
@@ -146,6 +176,7 @@ async function runDraw(input: {
       minPopularity: minPopularity.value,
       includeRestricted: false,
       rerollSlots: input.rerollSlots,
+      enabledSlots: enabledIds.value,
     })
     applyResult(result)
     status.value = input.withTheme ? '已依主題抽出槽位。' : '已重骰未鎖定槽位。'
@@ -161,10 +192,18 @@ function parseTheme() {
     error.value = '請先輸入主題描述，或改按「僅重骰未鎖定槽位」。'
     return
   }
+  if (!enabledIds.value.length) {
+    error.value = '請先加入至少一個分類模板。'
+    return
+  }
   void runDraw({ withTheme: true })
 }
 
 function rerollUnlocked() {
+  if (!enabledIds.value.length) {
+    error.value = '請先加入至少一個分類模板。'
+    return
+  }
   void runDraw({ withTheme: false })
 }
 
@@ -173,7 +212,7 @@ function rerollOne(slotId: string) {
     return
   }
   const lockedSlots = lockedSlotsPayload(slotId)
-  for (const slot of CORE_SLOTS) {
+  for (const slot of activeSlots.value) {
     const current = bySlot.value[slot.id]
     if (slot.id !== slotId && current && !lockedSlots[slot.id]) {
       lockedSlots[slot.id] = current.tagEn
@@ -193,12 +232,50 @@ function toggleLock(slotId: string) {
   locked.value = { ...locked.value, [slotId]: !locked.value[slotId] }
 }
 
-function bringCharacters() {
-  const tags = props.pickedCharacters.map((item) => item.tag).filter(Boolean)
-  if (!tags.length) {
-    error.value = '右側 Prompt 籃還沒有角色。請先在 Characters 頁加入。'
+function addSlot(id: CoreSlotId) {
+  if (enabledIds.value.includes(id)) {
     return
   }
+  enabledIds.value = SLOT_IDS.filter((slot) => slot === id || enabledIds.value.includes(slot))
+  error.value = ''
+}
+
+function removeSlot(id: string) {
+  enabledIds.value = enabledIds.value.filter((slot) => slot !== id)
+  const nextLocked = { ...locked.value }
+  delete nextLocked[id]
+  locked.value = nextLocked
+  const nextBySlot = { ...bySlot.value }
+  delete nextBySlot[id]
+  bySlot.value = nextBySlot
+}
+
+function restoreSlots() {
+  enabledIds.value = [...SLOT_IDS]
+}
+
+function bringCharacters() {
+  const seen = new Set<string>()
+  const tags: string[] = []
+  for (const item of props.pickedCharacters) {
+    for (const raw of item.tags) {
+      const tag = raw.trim()
+      if (!tag) {
+        continue
+      }
+      const key = tag.toLowerCase().replaceAll(' ', '_')
+      if (seen.has(key)) {
+        continue
+      }
+      seen.add(key)
+      tags.push(tag)
+    }
+  }
+  if (!tags.length) {
+    error.value = '右側 Prompt 籃還沒有角色。請先在角色頁加入。'
+    return
+  }
+  error.value = ''
   characterTags.value = tags.join(', ')
   characterLocked.value = true
 }
@@ -218,7 +295,7 @@ async function copyPrompt() {
 
 function sendToBasket() {
   const slots = [
-    ...CORE_SLOTS.map((slot) => bySlot.value[slot.id]).filter((item): item is DrawSlot => Boolean(item)),
+    ...activeSlots.value.map((slot) => bySlot.value[slot.id]).filter((item): item is DrawSlot => Boolean(item)),
     ...(themeProp.value ? [themeProp.value] : []),
   ]
   emit('apply', { characterTags: characterTags.value, slots })
@@ -271,6 +348,37 @@ function heatLabel(value: number) {
       <p v-else-if="status" class="note ok">{{ status }}</p>
     </div>
 
+    <div class="block">
+      <h2>抽卡模板</h2>
+      <p>只抽出你留下的分類。不需要人數或服裝時，把它拿掉即可。</p>
+      <div v-if="activeSlots.length" class="row wrap">
+        <button
+          v-for="slot in activeSlots"
+          :key="slot.id"
+          class="on"
+          type="button"
+          :aria-label="`移出${slot.label}`"
+          @click="removeSlot(slot.id)"
+        >
+          {{ slot.label }} ×
+        </button>
+      </div>
+      <p v-else class="note">目前沒有分類。從下面加回要抽的模板。</p>
+      <div v-if="idleSlots.length" class="row wrap">
+        <span class="hint">可加入</span>
+        <button
+          v-for="slot in idleSlots"
+          :key="slot.id"
+          type="button"
+          :aria-label="`加入${slot.label}`"
+          @click="addSlot(slot.id)"
+        >
+          + {{ slot.label }}
+        </button>
+        <button v-if="idleSlots.length > 1" type="button" @click="restoreSlots">全部加回</button>
+      </div>
+    </div>
+
     <div class="grid">
       <article v-for="card in cards" :key="card.id" class="card" :class="{ locked: locked[card.id] }">
         <div class="card-head">
@@ -283,12 +391,14 @@ function heatLabel(value: number) {
               {{ locked[card.id] ? '🔒' : '🔓' }}
             </button>
             <button type="button" :disabled="locked[card.id] || loading" aria-label="單格重骰" @click="rerollOne(card.id)">🎲</button>
+            <button v-if="card.removable" type="button" :aria-label="`移出${card.label}`" @click="removeSlot(card.id)">×</button>
           </div>
         </div>
         <p class="en">{{ card.tag?.tagEn.replaceAll('_', ' ') || '—' }}</p>
         <p class="zh">{{ card.tag?.labelZh || '尚無中文名稱' }}</p>
         <p class="heat">貼文熱度 {{ card.tag ? heatLabel(card.tag.popularity) : '—' }}</p>
       </article>
+      <p v-if="!cards.length" class="empty-slots">還沒有分類模板。先從上方加入要抽的項目。</p>
     </div>
 
     <footer class="block output">
@@ -478,5 +588,18 @@ function heatLabel(value: number) {
 .heat {
   font-size: 14px;
   font-weight: 600;
+}
+
+.hint {
+  align-self: center;
+  color: #1f2937;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-slots {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #1f2937;
 }
 </style>

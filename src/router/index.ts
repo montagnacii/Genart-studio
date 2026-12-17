@@ -34,11 +34,6 @@ const router = createRouter({
       component: () => import('../views/AboutView.vue'),
     },
     {
-      path: '/gallery',
-      name: 'gallery',
-      component: () => import('../views/GalleryView.vue'),
-    },
-    {
       path: '/library',
       name: 'library',
       component: () => import('../views/LibraryView.vue'),
@@ -57,11 +52,6 @@ const router = createRouter({
       path: '/prompts',
       name: 'prompts',
       component: () => import('../views/PromptLibraryView.vue'),
-    },
-    {
-      path: '/gallery/:id',
-      name: 'work-detail',
-      component: () => import('../views/ImageDetailView.vue'),
     },
     {
       path: '/lab/stroke-paint',

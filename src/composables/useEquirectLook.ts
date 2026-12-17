@@ -37,6 +37,21 @@ function prefersReducedMotion() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+export const lookTuning = reactive({
+  homeYaw: INITIAL_YAW,
+  homePitch: INITIAL_PITCH,
+  homeFov: INITIAL_FOV,
+  spinSpeed: AUTO_ROTATE_SPEED,
+  dragK: 1.65,
+  pitchDrag: 1.15,
+  ease: 7.2,
+  pitchMin: MIN_PITCH,
+  pitchMax: MAX_PITCH,
+  fovMin: MIN_FOV,
+  fovMax: MAX_FOV,
+  introMs: 2200,
+})
+
 const look = reactive({
   yaw: INITIAL_YAW,
   pitch: INITIAL_PITCH,
@@ -73,32 +88,32 @@ export function useEquirectLook() {
       look.introDone = true
       return
     }
-    look.yaw = INITIAL_YAW
-    look.pitch = 18 * DEG
-    look.fov = 88
-    look.targetYaw = INITIAL_YAW
-    look.targetPitch = INITIAL_PITCH
-    look.targetFov = INITIAL_FOV
+    look.yaw = lookTuning.homeYaw
+    look.pitch = lookTuning.homePitch + 9 * DEG
+    look.fov = Math.min(lookTuning.fovMax, lookTuning.homeFov + 10 * DEG)
+    look.targetYaw = lookTuning.homeYaw
+    look.targetPitch = lookTuning.homePitch
+    look.targetFov = lookTuning.homeFov
     look.introDone = false
     window.clearTimeout(introTimer)
     introTimer = window.setTimeout(() => {
       look.introDone = true
-    }, 2200)
+    }, lookTuning.introMs)
   }
 
   function snapToInitial() {
-    look.yaw = INITIAL_YAW
-    look.pitch = INITIAL_PITCH
-    look.fov = INITIAL_FOV
-    look.targetYaw = INITIAL_YAW
-    look.targetPitch = INITIAL_PITCH
-    look.targetFov = INITIAL_FOV
+    look.yaw = lookTuning.homeYaw
+    look.pitch = lookTuning.homePitch
+    look.fov = lookTuning.homeFov
+    look.targetYaw = lookTuning.homeYaw
+    look.targetPitch = lookTuning.homePitch
+    look.targetFov = lookTuning.homeFov
   }
 
   function resetView() {
-    look.targetYaw = shortestToward(look.yaw, INITIAL_YAW)
-    look.targetPitch = INITIAL_PITCH
-    look.targetFov = INITIAL_FOV
+    look.targetYaw = shortestToward(look.yaw, lookTuning.homeYaw)
+    look.targetPitch = lookTuning.homePitch
+    look.targetFov = lookTuning.homeFov
     look.dragging = false
   }
 
@@ -112,19 +127,19 @@ export function useEquirectLook() {
 
   function nudge(deltaYaw: number, deltaPitch: number) {
     look.targetYaw += deltaYaw
-    look.targetPitch = clamp(look.targetPitch + deltaPitch, MIN_PITCH, MAX_PITCH)
+    look.targetPitch = clamp(look.targetPitch + deltaPitch, lookTuning.pitchMin, lookTuning.pitchMax)
   }
 
   function zoom(deltaFov: number) {
-    look.targetFov = clamp(look.targetFov + deltaFov, MIN_FOV, MAX_FOV)
+    look.targetFov = clamp(look.targetFov + deltaFov, lookTuning.fovMin, lookTuning.fovMax)
   }
 
   function step(dt: number) {
     if (look.autoRotate && !look.dragging && look.introDone && !prefersReducedMotion()) {
-      look.targetYaw -= AUTO_ROTATE_SPEED * dt
+      look.targetYaw -= lookTuning.spinSpeed * dt
     }
 
-    const smooth = 1 - Math.exp(-dt * 7.2)
+    const smooth = 1 - Math.exp(-dt * lookTuning.ease)
     look.yaw += wrapAngle(look.targetYaw - look.yaw) * smooth
     look.yaw = wrapAngle(look.yaw)
     look.targetYaw = wrapAngle(look.targetYaw)
