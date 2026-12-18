@@ -130,18 +130,37 @@ async function readEnvelope<T>(response: Response): Promise<ApiEnvelope<T> | nul
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  return requestAt(javaApiUrl(path), init, '連不到提示詞服務。請確認 Java API 已在 8080 埠啟動。')
+  return requestAt(javaApiUrl(path), init, '連不到提示詞服務。雲端後端可能正在喚醒，請稍候再試。')
 }
 
 async function requestPublic<T>(path: string, init?: RequestInit): Promise<T> {
-  return requestAt(publicLibraryUrl(path), init, '連不到公開圖庫。請稍後重試。')
+  return requestAt(publicLibraryUrl(path), init, '連不到公開圖庫。雲端後端可能正在喚醒，請稍候再試。')
+}
+
+async function wait(ms: number) {
+  await new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function fetchOnce(url: string, init: RequestInit | undefined) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(45000) })
 }
 
 async function requestAt<T>(url: string, init: RequestInit | undefined, offlineMessage: string): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(url, { ...init, signal: AbortSignal.timeout(8000) })
-  } catch {
+  let response: Response | undefined
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await fetchOnce(url, init)
+      if (response.status !== 502 && response.status !== 503) {
+        break
+      }
+    } catch {
+      response = undefined
+    }
+    if (attempt === 0) {
+      await wait(2000)
+    }
+  }
+  if (!response) {
     throw new Error(offlineMessage)
   }
   const payload = await readEnvelope<T>(response)
