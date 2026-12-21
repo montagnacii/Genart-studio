@@ -31,14 +31,22 @@ async function postAuth(
   extra?: Record<string, string | number | boolean>,
 ): Promise<AuthPayload> {
   let response: Response
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 20000)
   try {
     response = await fetch(javaApiUrl(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, ...extra }),
+      signal: controller.signal,
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('登入逾時，請再試一次。')
+    }
     throw new Error('連不到登入服務。請確認 Java API 已在 8080 埠啟動。')
+  } finally {
+    window.clearTimeout(timer)
   }
 
   let payload: ApiResponse<AuthPayload> | null = null
@@ -92,14 +100,22 @@ export function registerRequest(
 
 export async function googleLoginRequest(idToken: string): Promise<AuthPayload> {
   let response: Response
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 20000)
   try {
     response = await fetch(javaApiUrl('/api/auth/google'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken }),
+      signal: controller.signal,
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('登入逾時，請再試一次。')
+    }
     throw new Error('連不到登入服務。請確認 Java API 已在 8080 埠啟動。')
+  } finally {
+    window.clearTimeout(timer)
   }
 
   let payload: ApiResponse<AuthPayload> | null = null

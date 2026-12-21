@@ -1,4 +1,4 @@
-import { computed, readonly, ref } from 'vue'
+import { computed, nextTick, readonly, ref } from 'vue'
 import { googleLoginRequest, loginRequest, meRequest, registerRequest, toAuthUser } from '../api/authApi'
 import type { AuthUser } from '../auth/types'
 
@@ -71,8 +71,14 @@ function clearSession() {
   profileToken = null
 }
 
-function reloadToApplySession() {
-  window.location.reload()
+async function reloadToApplySession() {
+  isLoginOpen.value = false
+  await nextTick()
+  await new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => resolve())
+  })
+  const url = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  window.location.replace(url)
 }
 
 export function loginPreference(): { remember: boolean; username: string; password: string } {
@@ -157,8 +163,7 @@ export function useAuth() {
       localStorage.removeItem(USERNAME_KEY)
       localStorage.removeItem(PASSWORD_KEY)
     }
-    isLoginOpen.value = false
-    reloadToApplySession()
+    await reloadToApplySession()
   }
 
   async function register(
@@ -169,21 +174,19 @@ export function useAuth() {
   ): Promise<void> {
     const result = await registerRequest(username, password, challengeToken, challengeAnswer)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token)
-    isLoginOpen.value = false
-    reloadToApplySession()
+    await reloadToApplySession()
   }
 
   async function loginWithGoogle(idToken: string, remember = true): Promise<void> {
     const result = await googleLoginRequest(idToken)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
-    isLoginOpen.value = false
-    reloadToApplySession()
+    await reloadToApplySession()
   }
 
-  function logout() {
+  async function logout() {
     clearSession()
     isAccountOpen.value = false
-    reloadToApplySession()
+    await reloadToApplySession()
   }
 
   return {

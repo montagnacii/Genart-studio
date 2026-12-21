@@ -109,9 +109,6 @@ async function onSubmit() {
       await register(account, password.value, challengeToken.value, Number(challengeAnswer.value))
     } else {
       await login(account, password.value, rememberPassword.value)
-      if (rememberPassword.value) {
-        await offerBrowserPasswordSave(account, password.value)
-      }
     }
     resetForm()
   } catch (error) {
