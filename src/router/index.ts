@@ -89,10 +89,11 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  await ensureProfile()
   if (!to.meta.requiresAdmin) {
+    void ensureProfile()
     return true
   }
+  await ensureProfile()
   const { isAdmin } = useAuth()
   if (!isAdmin.value) {
     return { name: 'home' }
