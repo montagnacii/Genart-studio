@@ -40,6 +40,8 @@ const token = ref<string | null>(storedSession?.token ?? null)
 const isLoginOpen = ref(false)
 const isAccountOpen = ref(false)
 let rememberSession = localStorage.getItem(REMEMBER_KEY) !== '0'
+let profileRefresh: Promise<void> | null = null
+let profileToken: string | null = null
 
 function persistSession(nextUser: AuthUser, nextToken: string, remember = rememberSession) {
   rememberSession = remember
@@ -52,6 +54,10 @@ function persistSession(nextUser: AuthUser, nextToken: string, remember = rememb
   token.value = nextToken
   keep.setItem(USER_KEY, JSON.stringify(nextUser))
   keep.setItem(TOKEN_KEY, nextToken)
+  if (profileToken !== nextToken) {
+    profileRefresh = null
+    profileToken = null
+  }
 }
 
 function clearSession() {
@@ -61,6 +67,12 @@ function clearSession() {
   localStorage.removeItem(TOKEN_KEY)
   sessionStorage.removeItem(USER_KEY)
   sessionStorage.removeItem(TOKEN_KEY)
+  profileRefresh = null
+  profileToken = null
+}
+
+function reloadToApplySession() {
+  window.location.reload()
 }
 
 export function loginPreference(): { remember: boolean; username: string; password: string } {
@@ -76,8 +88,6 @@ if (!user.value) {
   clearSession()
 }
 
-let profileRefresh: Promise<void> | null = null
-
 async function refreshProfile(): Promise<void> {
   const currentToken = token.value
   if (!currentToken) {
@@ -90,17 +100,25 @@ async function refreshProfile(): Promise<void> {
     }
     persistSession(toAuthUser(profile.userId, profile.username, profile.role), currentToken)
   } catch (error) {
-    if (error instanceof Error && error.message === '未登入或 token 無效') {
+    if (
+      error instanceof Error
+      && error.message === '未登入或 token 無效'
+      && token.value === currentToken
+    ) {
       clearSession()
     }
   }
 }
 
 export function ensureProfile(): Promise<void> {
-  if (!token.value) {
+  const currentToken = token.value
+  if (!currentToken) {
+    profileRefresh = null
+    profileToken = null
     return Promise.resolve()
   }
-  if (!profileRefresh) {
+  if (!profileRefresh || profileToken !== currentToken) {
+    profileToken = currentToken
     profileRefresh = refreshProfile()
   }
   return profileRefresh
@@ -140,6 +158,7 @@ export function useAuth() {
       localStorage.removeItem(PASSWORD_KEY)
     }
     isLoginOpen.value = false
+    reloadToApplySession()
   }
 
   async function register(
@@ -151,17 +170,20 @@ export function useAuth() {
     const result = await registerRequest(username, password, challengeToken, challengeAnswer)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token)
     isLoginOpen.value = false
+    reloadToApplySession()
   }
 
   async function loginWithGoogle(idToken: string, remember = true): Promise<void> {
     const result = await googleLoginRequest(idToken)
     persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
     isLoginOpen.value = false
+    reloadToApplySession()
   }
 
   function logout() {
     clearSession()
     isAccountOpen.value = false
+    reloadToApplySession()
   }
 
   return {

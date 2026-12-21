@@ -149,8 +149,10 @@ interface GoogleIdentity {
         client_id: string
         callback: (response: GoogleCredentialResponse) => void
         use_fedcm_for_button: boolean
+        auto_select?: boolean
       }): void
       renderButton(parent: HTMLElement, options: Record<string, string | number>): void
+      disableAutoSelect(): void
     }
   }
 }
@@ -205,9 +207,12 @@ async function renderGoogleButton() {
     identity.initialize({
       client_id: googleClientId,
       callback: (response) => {
-        void onGoogleCredential(response.credential)
+        window.setTimeout(() => {
+          void onGoogleCredential(response.credential)
+        }, 0)
       },
       use_fedcm_for_button: true,
+      auto_select: false,
     })
     googleInitialized = true
   }
@@ -245,6 +250,7 @@ async function onGoogleCredential(idToken: string | undefined) {
   isSubmitting.value = true
   formError.value = ''
   try {
+    window.google?.accounts.id.disableAutoSelect()
     await loginWithGoogle(idToken, rememberPassword.value)
     resetForm()
   } catch (error) {
