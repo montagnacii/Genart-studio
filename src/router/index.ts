@@ -101,4 +101,13 @@ router.beforeEach(async (to) => {
   return true
 })
 
+router.onError((error, to) => {
+  const message = error instanceof Error ? error.message : String(error)
+  if (!/dynamically imported module|Loading chunk|Importing a module script failed/i.test(message)) {
+    return
+  }
+  const dest = to?.fullPath || window.location.pathname
+  window.location.assign(dest)
+})
+
 export default router
