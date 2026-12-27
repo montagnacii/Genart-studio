@@ -1948,6 +1948,8 @@ const previewCharacter = ref<PromptCharacter | null>(null)
 const previewArtist = ref<PromptArtist | null>(null)
 const previewLens = ref<LensTag | null>(null)
 const artistAltFiles = ref<Record<string, string>>({})
+const artistAltFailed = ref<Record<string, boolean>>({})
+const detectedR2Base = ref('')
 let copyTimer = 0
 
 async function writeClipboard(text: string) {
@@ -2230,18 +2232,82 @@ function artistAltFile(tag: string) {
   return artistAltFiles.value[tag] ?? ''
 }
 
-function artistAltUrl(tag: string) {
+function extractR2Base(url: string | null | undefined): string {
+  if (!url) {
+    return ''
+  }
+  const match = url.trim().match(/^(https?:\/\/.+?)\/(?:artists|characters)\/thumbs\//i)
+  return match?.[1]?.replace(/\/+$/, '') ?? ''
+}
+
+function resolveArtistR2Base(hintUrl?: string | null): string {
+  const envBase = (import.meta.env.VITE_THUMBS_PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '')
+  if (envBase) {
+    return envBase
+  }
+  const fromHint = extractR2Base(hintUrl)
+  if (fromHint) {
+    if (!detectedR2Base.value) {
+      detectedR2Base.value = fromHint
+    }
+    return fromHint
+  }
+  if (detectedR2Base.value) {
+    return detectedR2Base.value
+  }
+  for (const item of artists.value) {
+    const found = extractR2Base(item.thumbnailUrl)
+    if (found) {
+      detectedR2Base.value = found
+      return found
+    }
+  }
+  for (const item of characters.value) {
+    const found = extractR2Base(item.thumbnailUrl)
+    if (found) {
+      detectedR2Base.value = found
+      return found
+    }
+  }
+  return ''
+}
+
+function artistAltUrl(tag: string, fallbackThumbUrl?: string | null) {
   const file = artistAltFile(tag)
   if (!file) {
     return ''
   }
+  const encoded = encodeURIComponent(file)
+  const envBase = (import.meta.env.VITE_THUMBS_PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '')
+  if (envBase) {
+    return `${envBase}/artists/alt-previews/${encoded}`
+  }
+  if (!import.meta.env.DEV) {
+    const r2Base = resolveArtistR2Base(fallbackThumbUrl)
+    if (r2Base) {
+      return `${r2Base}/artists/alt-previews/${encoded}`
+    }
+  }
   return resolveThumbnailUrl(
-    `/api/public/prompt-library/thumbs/artists/alt-previews/${encodeURIComponent(file)}`,
+    `/api/public/prompt-library/thumbs/artists/alt-previews/${encoded}`,
   )
 }
 
+function markArtistAltFailed(tag: string) {
+  if (!tag || artistAltFailed.value[tag]) {
+    return
+  }
+  artistAltFailed.value = { ...artistAltFailed.value, [tag]: true }
+}
+
 function artistDisplaySrc(artist: PromptArtist) {
-  return artistAltUrl(artist.tag)
+  if (!artistAltFailed.value[artist.tag]) {
+    const alt = artistAltUrl(artist.tag, artist.thumbnailUrl)
+    if (alt) {
+      return alt
+    }
+  }
+  return thumbSrc(artist.thumbnailUrl)
 }
 
 function artistCopyThumb(id: string, thumb: string | null | undefined) {
@@ -3538,6 +3604,7 @@ function scrollChips(event: WheelEvent) {
               <LibraryThumb
                 :src="artistDisplaySrc(artist)"
                 :alt="artist.name"
+                @error="markArtistAltFailed(artist.tag)"
               >
                 <div class="placeholder">
                   <strong>{{ artist.name }}</strong>
@@ -4172,7 +4239,12 @@ function scrollChips(event: WheelEvent) {
             <span class="preview-side-label">原始圖像</span>
           </div>
           <div class="preview-side">
-            <img v-if="artistDisplaySrc(previewArtist)" :src="artistDisplaySrc(previewArtist)" :alt="previewArtist.name" />
+            <img
+              v-if="artistDisplaySrc(previewArtist)"
+              :src="artistDisplaySrc(previewArtist)"
+              :alt="previewArtist.name"
+              @error="markArtistAltFailed(previewArtist.tag)"
+            />
             <div v-else class="placeholder preview-placeholder">
               <strong>{{ previewArtist.name }}</strong>
               <span>{{ (previewArtist.count ?? 0).toLocaleString() }} 張</span>

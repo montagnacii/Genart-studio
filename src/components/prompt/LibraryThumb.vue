@@ -6,6 +6,10 @@ const props = defineProps<{
   alt: string
 }>()
 
+const emit = defineEmits<{
+  error: [src: string]
+}>()
+
 const imageRef = ref<HTMLImageElement | null>(null)
 const hasError = ref(false)
 const loaded = ref(false)
@@ -44,6 +48,7 @@ function onLoad() {
 function onError() {
   hasError.value = true
   loaded.value = false
+  emit('error', props.src)
 }
 </script>
 
