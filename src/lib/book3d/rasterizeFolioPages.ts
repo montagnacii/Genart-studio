@@ -559,7 +559,7 @@ function cleanModelFileName(raw: string): string {
   }
   // 保留 LoRA 權重標記（例如 name (0.8) 或 <lora:name:0.8>），只去掉前面的資料夾路徑與副檔名
   return trimmed
-    .replace(/(?:^|[,;\s])(?:[A-Za-z0-9_.-]+[\\/])+/g, (m) => (m.startsWith(',') || m.startsWith(';') || m.startsWith(' ') ? m[0] : ''))
+    .replace(/(?:^|[,;\s])(?:[A-Za-z0-9_.-]+[\\/])+/g, (m) => (m.startsWith(',') || m.startsWith(';') || m.startsWith(' ') ? (m[0] ?? '') : ''))
     .replace(/\.(safetensors|ckpt|pt|bin|pth)\b/gi, '')
     .trim()
 }

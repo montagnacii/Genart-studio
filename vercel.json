@@ -1,7 +1,10 @@
 {
   "rewrites": [
     { "source": "/demos/(.*)", "destination": "/demos/$1" },
-    { "source": "/((?!assets/|demos/).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!assets/|demos/|conservatory/|hardcover/|.*\\.(?:json|png|jpe?g|webp|gif|svg|ico|woff2?|css|js|txt|xml)$).*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {

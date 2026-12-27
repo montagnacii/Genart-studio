@@ -174,7 +174,7 @@ function loadSection(): SectionId {
       || raw === 'modifiers'
       || raw === 'draw'
       || raw === 'presets'
-      || isCatalogType(raw)
+      || (raw !== null && isCatalogType(raw))
     ) {
       return raw
     }
