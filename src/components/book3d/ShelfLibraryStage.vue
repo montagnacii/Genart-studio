@@ -1,32 +1,40 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { shelfTestBooks } from '@/data/shelfTestBooks'
 import { createHardcoverBook } from '@/lib/book3d/createHardcoverBook'
 import { createLibraryEnvironment } from '@/lib/book3d/libraryEnvironment'
 import { createOakSurface } from '@/lib/book3d/oakSurface'
 import { createFolioRig, type FolioRig } from '@/lib/book3d/createFolioRig'
-import { folioPageCache } from '@/lib/book3d/folioPageCache'
+import { collectionBookCache, type ActiveSpreadInfo } from '@/lib/book3d/collectionBookCache'
 import { attachCoverHinge, OPEN_COVER_Y } from '@/lib/book3d/hardcoverPresentation'
 
-type Placement = {
+export type ShelfBookSpec = {
   id: string
   shelf: 0 | 1
   width: number
   height: number
   tint: number
+  frontCoverUrl?: string | null
+  spineImageUrl?: string | null
+  backCoverUrl?: string | null
 }
+
+type Placement = ShelfBookSpec
+
+const props = withDefaults(defineProps<{
+  books?: ShelfBookSpec[]
+}>(), {
+  books: () => [],
+})
 
 const ROW_GAP = 0.012
 
-const placements: Placement[] = shelfTestBooks.map((book) => ({
-  id: book.id,
-  shelf: book.shelf,
-  width: book.width,
-  height: book.height,
-  tint: book.tint,
-}))
+let placements: Placement[] = []
+let bookTemplate: THREE.Group | null = null
+const customTextures = new Set<THREE.Texture>()
+const textureLoader = new THREE.TextureLoader()
+textureLoader.setCrossOrigin('anonymous')
 
 const FOV = 22
 let caseWidth = 7.2
@@ -71,9 +79,11 @@ let folioOpen = false
 let folio: FolioRig | null = null
 let folioFor: string | null = null
 let folioToken = 0
-let pagesReady: Promise<void> | null = null
 
-const emit = defineEmits<{ choose: [id: string | null] }>()
+const emit = defineEmits<{
+  choose: [id: string | null]
+  spreadChange: [info: ActiveSpreadInfo | null]
+}>()
 
 let pendingId: string | null = null
 
@@ -505,7 +515,9 @@ function seat(book: THREE.Group, present: number, span: { innerL: number; innerR
   book.rotation.set(0, THREE.MathUtils.lerp(SPINE_YAW, PRESENT_YAW, turn), 0)
   let cursor = span.innerL
   for (let i = 0; i < index; i += 1) {
-    cursor += unitThick * placements[i]!.width + ROW_GAP
+    if (placements[i]!.shelf === place.shelf) {
+      cursor += unitThick * placements[i]!.width + ROW_GAP
+    }
   }
   const x = cursor + width / 2
   const top = shelfTop(place.shelf)
@@ -557,6 +569,154 @@ function paintLeather(book: THREE.Group, tint: number) {
   })
 }
 
+function applyCustomTextures(book: THREE.Group, place: Placement) {
+  const anisotropy = renderer?.capabilities.getMaxAnisotropy() ?? 4
+  const loadOnto = (url: string | null | undefined, apply: (tex: THREE.Texture) => void) => {
+    if (!url || !url.trim()) {
+      return
+    }
+    textureLoader.load(
+      url,
+      (texture) => {
+        if (!scene || !books.includes(book)) {
+          texture.dispose()
+          return
+        }
+        texture.colorSpace = THREE.SRGBColorSpace
+        texture.anisotropy = anisotropy
+        texture.minFilter = THREE.LinearMipmapLinearFilter
+        texture.magFilter = THREE.LinearFilter
+        texture.needsUpdate = true
+        customTextures.add(texture)
+        apply(texture)
+      },
+      undefined,
+      () => {
+        // 貼圖載入失敗時保留原本皮革外觀
+      },
+    )
+  }
+
+  const swapMaterialMap = (material: THREE.Material | undefined, texture: THREE.Texture) => {
+    if (!(material instanceof THREE.MeshStandardMaterial)) {
+      return
+    }
+    material.map = texture
+    material.color.setHex(0xffffff)
+    material.roughness = 0.56
+    material.metalness = 0.04
+    material.roughnessMap = null
+    material.metalnessMap = null
+    material.normalMap = null
+    material.needsUpdate = true
+  }
+
+  loadOnto(place.frontCoverUrl, (tex) => {
+    const front = book.getObjectByName('front-cover')
+    if (front instanceof THREE.Mesh && Array.isArray(front.material)) {
+      swapMaterialMap(front.material[4], tex)
+    }
+  })
+
+  loadOnto(place.backCoverUrl, (tex) => {
+    const back = book.getObjectByName('back-cover')
+    if (back instanceof THREE.Mesh && Array.isArray(back.material)) {
+      swapMaterialMap(back.material[4], tex)
+    }
+  })
+
+  loadOnto(place.spineImageUrl, (tex) => {
+    const spine = book.getObjectByName('book-spine-face')
+    if (spine instanceof THREE.Mesh && !Array.isArray(spine.material)) {
+      tex.wrapS = THREE.ClampToEdgeWrapping
+      tex.wrapT = THREE.ClampToEdgeWrapping
+      swapMaterialMap(spine.material, tex)
+    }
+  })
+}
+
+function clearShelfBooks() {
+  releaseFolio()
+  hovered = null
+  pinned = null
+  emit('choose', null)
+  for (const book of books) {
+    const contact = book.userData.contact as THREE.Mesh | undefined
+    if (contact) {
+      scene?.remove(contact)
+    }
+    scene?.remove(book)
+    book.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) {
+        return
+      }
+      const materials = Array.isArray(node.material) ? node.material : [node.material]
+      for (const material of materials) {
+        material.dispose()
+      }
+    })
+  }
+  books.length = 0
+  shown.clear()
+  openShown.clear()
+  for (const tex of customTextures) {
+    tex.dispose()
+  }
+  customTextures.clear()
+}
+
+function syncBooks(specs: ShelfBookSpec[]) {
+  if (!scene || !bookTemplate) {
+    return
+  }
+  clearShelfBooks()
+  placements = [...specs]
+  for (const place of placements) {
+    const book = bookTemplate.clone(true)
+    paintLeather(book, place.tint)
+    attachCoverHinge(book)
+    book.traverse((node) => {
+      node.userData = { bookId: place.id }
+    })
+    book.userData.place = place
+    book.userData.bookId = place.id
+    const contact = new THREE.Mesh(
+      remember(new THREE.PlaneGeometry(0.62, 0.26)),
+      remember(
+        new THREE.MeshBasicMaterial({
+          map: remember(contactTexture()),
+          transparent: true,
+          depthWrite: false,
+          color: 0x24180f,
+          opacity: 0.78,
+        }),
+      ),
+    )
+    contact.rotation.x = -Math.PI / 2
+    contact.raycast = () => undefined
+    book.userData.contact = contact
+    scene.add(contact)
+    scene.add(book)
+    books.push(book)
+    shown.set(place.id, 0)
+    applyCustomTextures(book, place)
+  }
+  if (pendingId) {
+    activate(pendingId)
+    pendingId = null
+  }
+}
+
+watch(
+  () => props.books,
+  (list) => {
+    if (bookTemplate && scene) {
+      syncBooks(list)
+    }
+  },
+  { deep: true },
+)
+
 function pick(event: PointerEvent) {
   if (!canvasRef.value || !camera) {
     return null
@@ -593,30 +753,18 @@ function releaseFolio() {
   folio = null
   folioFor = null
   folioOpen = false
-}
-
-function ensurePages() {
-  if (!pagesReady) {
-    pagesReady = (async () => {
-      if (!renderer) {
-        return
-      }
-      folioPageCache.attachRenderer(renderer, renderer.capabilities.getMaxAnisotropy())
-      await folioPageCache.ensureIndex()
-      await folioPageCache.rasterIntro()
-      await folioPageCache.ensureFirstWork()
-    })().catch((error: unknown) => {
-      pagesReady = null
-      throw error
-    })
-  }
-  return pagesReady
+  emit('spreadChange', null)
 }
 
 async function openFolio(book: THREE.Group, id: string) {
   const token = folioToken
+  if (!renderer) {
+    return
+  }
+  collectionBookCache.attachRenderer(renderer, renderer.capabilities.getMaxAnisotropy())
+  const session = collectionBookCache.getSession(id)
   try {
-    await ensurePages()
+    await session.prepareInitial()
   } catch (error) {
     console.error(error)
     return
@@ -625,12 +773,28 @@ async function openFolio(book: THREE.Group, id: string) {
     return
   }
   folio?.dispose()
-  folio = createFolioRig(book, folioPageCache.textures, (handle) => handle, {
-    onSpread: (spread) => folioPageCache.onSpread(spread),
-    beforeFlip: (from, to) => folioPageCache.beforeFlip(from, to),
+  folio = createFolioRig(book, session.textures, (handle) => handle, {
+    onSpread: (spread) => {
+      session.onSpread(spread)
+      emit('spreadChange', session.getSpreadInfo(spread))
+    },
+    beforeFlip: (from, to) => session.beforeFlip(from, to),
   })
   folioFor = id
   folioOpen = false
+  void session.fillRemaining(1)
+}
+
+function flipNext() {
+  if (pinned && (openShown.get(pinned) ?? 0) > 0.82 && folio && folioFor === pinned && !folio.flipping) {
+    void folio.flipNext()
+  }
+}
+
+function flipPrev() {
+  if (pinned && (openShown.get(pinned) ?? 0) > 0.82 && folio && folioFor === pinned && !folio.flipping) {
+    void folio.flipPrev()
+  }
 }
 
 function activate(id: string | null) {
@@ -660,10 +824,30 @@ function activate(id: string | null) {
 }
 
 function onClick(event: PointerEvent) {
-  activate(pick(event)?.id ?? null)
+  const hit = pick(event)
+  if (!hit) {
+    activate(null)
+    return
+  }
+  if (
+    hit.id === pinned &&
+    (openShown.get(hit.id) ?? 0) > 0.82 &&
+    folio &&
+    folioFor === hit.id &&
+    !folio.flipping
+  ) {
+    const side = folio.hitSide(hit.point.clone())
+    if (side === 'left' && folio.spread > 0) {
+      void folio.flipPrev()
+    } else {
+      void folio.flipNext()
+    }
+    return
+  }
+  activate(hit.id)
 }
 
-defineExpose({ activate })
+defineExpose({ activate, flipPrev, flipNext })
 
 function frameCamera() {
   if (!camera) {
@@ -837,42 +1021,10 @@ onMounted(async () => {
     }
     const built = await createHardcoverBook(renderer.capabilities.getMaxAnisotropy())
     disposeBook = built.dispose
-    const template = built.group
-    template.updateMatrixWorld(true)
-    unitThick = Math.max(0.05, closedSize(template).z)
-    for (const place of placements) {
-      const book = template.clone(true)
-      paintLeather(book, place.tint)
-      attachCoverHinge(book)
-      book.traverse((node) => {
-        node.userData = { bookId: place.id }
-      })
-      book.userData.place = place
-      book.userData.bookId = place.id
-      const contact = new THREE.Mesh(
-        remember(new THREE.PlaneGeometry(0.62, 0.26)),
-        remember(
-          new THREE.MeshBasicMaterial({
-            map: remember(contactTexture()),
-            transparent: true,
-            depthWrite: false,
-            color: 0x24180f,
-            opacity: 0.78,
-          }),
-        ),
-      )
-      contact.rotation.x = -Math.PI / 2
-      contact.raycast = () => undefined
-      book.userData.contact = contact
-      scene.add(contact)
-      scene.add(book)
-      books.push(book)
-      shown.set(place.id, 0)
-    }
-    if (pendingId) {
-      activate(pendingId)
-      pendingId = null
-    }
+    bookTemplate = built.group
+    bookTemplate.updateMatrixWorld(true)
+    unitThick = Math.max(0.05, closedSize(bookTemplate).z)
+    syncBooks(props.books)
   } catch (error) {
     console.error(error)
   }
@@ -886,22 +1038,13 @@ onUnmounted(() => {
   canvasRef.value?.removeEventListener('pointermove', onMove)
   canvasRef.value?.removeEventListener('click', onClick)
   releaseFolio()
-  folioPageCache.detachRenderer()
-  for (const book of books) {
-    book.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) {
-        return
-      }
-      const materials = Array.isArray(node.material) ? node.material : [node.material]
-      for (const material of materials) {
-        material.dispose()
-      }
-    })
-  }
+  collectionBookCache.detachRenderer()
+  clearShelfBooks()
   for (const resource of owned) {
     resource.dispose()
   }
   owned.clear()
+  bookTemplate = null
   disposeBook?.()
   environment?.dispose()
   pmrem?.dispose()

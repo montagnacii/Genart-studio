@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
-import AccountInfoModal from './components/auth/AccountInfoModal.vue'
 import LoginModal from './components/auth/LoginModal.vue'
 import AppFooter from './components/layout/AppFooter.vue'
 import AppNavbar from './components/layout/AppNavbar.vue'
@@ -39,6 +38,5 @@ watchEffect(() => {
     </main>
     <AppFooter v-if="showAppChrome && !isHardcoverLab" />
     <LoginModal />
-    <AccountInfoModal />
   </div>
 </template>

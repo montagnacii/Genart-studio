@@ -137,4 +137,14 @@ function submit() {
   color: var(--ink-dark);
   text-align: center;
 }
+
+@media (max-width: 767px) {
+  .pager .button,
+  .pager input,
+  .pager.ink .button,
+  .pager.ink input {
+    min-height: 44px;
+    height: 44px;
+  }
+}
 </style>

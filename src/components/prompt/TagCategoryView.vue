@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ARTIST_CATEGORY_COLORS,
   artistCategoryColor,
@@ -16,6 +16,8 @@ import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 const props = defineProps<{
   categoryType: CatalogType
   selectedTagEns: string[]
+  query: string
+  railOpen: boolean
 }>()
 
 const emit = defineEmits<{
@@ -27,7 +29,6 @@ const pageSizes = [25, 50, 100] as const
 const groups = ref<{ group: string; tags: LensTag[] }[]>([])
 const hiddenCount = ref(0)
 const groupFilter = ref('')
-const query = ref('')
 const minPopularity = ref(0)
 const page = ref(1)
 const pageSize = ref<(typeof pageSizes)[number]>(25)
@@ -39,7 +40,15 @@ const consentOpen = ref(false)
 const menuTag = ref('')
 const menuPos = ref({ top: 0, left: 0 })
 const newFolderName = ref('')
+const newFolderColor = ref<string>(ARTIST_CATEGORY_COLORS[0])
+const manageOpen = ref(false)
+const libraryOpen = ref(true)
+const groupsOpen = ref(true)
+const filtersOpen = ref(true)
 let copyTimer = 0
+let wasNarrow = false
+let wasPhone = false
+const PHONE_MAX = 767
 
 const protect = ref(readProtect())
 const favorites = ref<LensTag[]>(readList('Favorites', (item) => Boolean(item?.tagEn)))
@@ -53,11 +62,14 @@ watch(
   () => {
     groupFilter.value = ''
     page.value = 1
-    query.value = ''
+    menuTag.value = ''
+    manageOpen.value = false
     protect.value = readProtect()
     favorites.value = readList('Favorites', (item) => Boolean(item?.tagEn))
     folders.value = readList('Folders', (item) => Boolean(item?.id && item?.name))
     links.value = readList('Links', (item) => Boolean(item?.categoryId && item?.tagEn))
+    groupsOpen.value = window.innerWidth > PHONE_MAX
+    filtersOpen.value = window.innerWidth > PHONE_MAX
     void load()
   },
   { immediate: true },
@@ -69,18 +81,49 @@ watch(protect, () => {
   void load()
 })
 
+watch(
+  () => user.value?.id,
+  () => {
+    favorites.value = readList('Favorites', (item) => Boolean(item?.tagEn))
+    folders.value = readList('Folders', (item) => Boolean(item?.id && item?.name))
+    links.value = readList('Links', (item) => Boolean(item?.categoryId && item?.tagEn))
+    if (groupFilter.value === 'fav' || groupFilter.value.startsWith('folder:')) {
+      groupFilter.value = ''
+      page.value = 1
+    }
+  },
+)
+
+const folderFilterId = computed(() => {
+  if (!groupFilter.value.startsWith('folder:')) {
+    return 0
+  }
+  return Number(groupFilter.value.slice(7)) || 0
+})
+
+watch(
+  () => props.query,
+  () => {
+    page.value = 1
+  },
+)
+
 const visible = computed(() => {
-  const needle = query.value.trim().toLowerCase()
+  const needle = props.query.trim().toLowerCase()
+  const folderId = folderFilterId.value
   return groups.value
     .filter((group) => {
-      if (groupFilter.value === 'fav') {
+      if (!groupFilter.value || groupFilter.value === 'fav' || folderId) {
         return true
       }
-      return !groupFilter.value || group.group === groupFilter.value
+      return group.group === groupFilter.value
     })
     .flatMap((group) => group.tags)
     .filter((tag) => {
       if (groupFilter.value === 'fav' && !favorite(tag.tagEn)) {
+        return false
+      }
+      if (folderId && !inFolder(tag.tagEn, folderId)) {
         return false
       }
       if ((tag.popularity ?? 0) < minPopularity.value) {
@@ -90,12 +133,12 @@ const visible = computed(() => {
         return true
       }
       const aliases = tag.aliases ?? ''
-      return `${tag.tagEn} ${tag.labelZh} ${aliases}`.toLowerCase().includes(needle)
+      return `${tag.tagEn} ${promptText(tag)} ${tag.labelZh} ${aliases}`.toLowerCase().includes(needle)
     })
 })
 
 const groupCounts = computed(() => {
-  const needle = query.value.trim().toLowerCase()
+  const needle = props.query.trim().toLowerCase()
   return groups.value.map((group) => ({
     id: group.group,
     label: group.group,
@@ -106,7 +149,7 @@ const groupCounts = computed(() => {
       if (!needle) {
         return true
       }
-      return `${tag.tagEn} ${tag.labelZh} ${tag.aliases ?? ''}`.toLowerCase().includes(needle)
+      return `${tag.tagEn} ${promptText(tag)} ${tag.labelZh} ${tag.aliases ?? ''}`.toLowerCase().includes(needle)
     }).length,
   }))
 })
@@ -179,6 +222,46 @@ function hasThumb(url: string | null | undefined) {
 
 function favorite(tagEn: string) {
   return favorites.value.some((item) => item.tagEn === tagEn)
+}
+
+function inFolder(tagEn: string, categoryId: number) {
+  return links.value.some((item) => item.categoryId === categoryId && item.tagEn === tagEn)
+}
+
+function folderCount(categoryId: number) {
+  return links.value.filter((item) => item.categoryId === categoryId).length
+}
+
+function selectFilter(next: string, fromLibrary = false) {
+  groupFilter.value = next
+  page.value = 1
+  if (fromLibrary && window.innerWidth <= 840) {
+    libraryOpen.value = false
+  }
+  if (!fromLibrary && window.innerWidth <= PHONE_MAX) {
+    groupsOpen.value = false
+  }
+}
+
+function syncLibraryOpen() {
+  const narrow = window.innerWidth <= 840
+  const phone = window.innerWidth <= PHONE_MAX
+  if (narrow && !wasNarrow) {
+    libraryOpen.value = false
+  }
+  if (!narrow) {
+    libraryOpen.value = true
+  }
+  if (phone && !wasPhone) {
+    groupsOpen.value = false
+    filtersOpen.value = false
+  }
+  if (!phone) {
+    groupsOpen.value = true
+    filtersOpen.value = true
+  }
+  wasNarrow = narrow
+  wasPhone = phone
 }
 
 function folderColor(tagEn: string) {
@@ -260,12 +343,53 @@ function addFolder() {
     {
       id,
       name,
-      color: artistCategoryColor(folders.value.length),
+      color: newFolderColor.value || artistCategoryColor(folders.value.length),
       sortOrder: folders.value.length,
       artistCount: 0,
     },
   ]
   newFolderName.value = ''
+  newFolderColor.value = artistCategoryColor(folders.value.length)
+  persistLibrary()
+}
+
+function openManage() {
+  if (!token.value) {
+    openLogin()
+    return
+  }
+  menuTag.value = ''
+  manageOpen.value = true
+}
+
+function renameFolder(folder: ArtistCategory, name: string) {
+  const next = name.trim()
+  if (!next || next === folder.name) {
+    return
+  }
+  folders.value = folders.value.map((item) => (
+    item.id === folder.id ? { ...item, name: next } : item
+  ))
+  persistLibrary()
+}
+
+function recolorFolder(folder: ArtistCategory, color: string) {
+  if (color === folder.color) {
+    return
+  }
+  folders.value = folders.value.map((item) => (
+    item.id === folder.id ? { ...item, color } : item
+  ))
+  persistLibrary()
+}
+
+function removeFolder(folder: ArtistCategory) {
+  folders.value = folders.value.filter((item) => item.id !== folder.id)
+  links.value = links.value.filter((item) => item.categoryId !== folder.id)
+  if (groupFilter.value === `folder:${folder.id}`) {
+    groupFilter.value = ''
+    page.value = 1
+  }
   persistLibrary()
 }
 
@@ -284,7 +408,13 @@ async function copyTag(tag: LensTag) {
 }
 
 function emptyText() {
-  if (!query.value.trim() && protect.value && hiddenCount.value > 0 && visible.value.length === 0) {
+  if (groupFilter.value === 'fav' && !props.query.trim()) {
+    return '還沒有收藏。'
+  }
+  if (folderFilterId.value && !props.query.trim()) {
+    return '這個群組還沒有詞。'
+  }
+  if (!props.query.trim() && protect.value && hiddenCount.value > 0 && visible.value.length === 0) {
     return '保護模式已開，限制級內容不會顯示。'
   }
   return `沒有符合的${CATALOG_LABEL[props.categoryType]}詞。`
@@ -301,27 +431,85 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   pageSize.value = next
   page.value = 1
 }
+
+function setMinPopularity(next: number) {
+  minPopularity.value = next
+  page.value = 1
+  if (window.innerWidth <= PHONE_MAX) {
+    filtersOpen.value = false
+  }
+}
+
+onMounted(() => {
+  wasNarrow = window.innerWidth <= 840
+  wasPhone = window.innerWidth <= PHONE_MAX
+  libraryOpen.value = !wasNarrow
+  groupsOpen.value = !wasPhone
+  filtersOpen.value = !wasPhone
+  window.addEventListener('resize', syncLibraryOpen)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', syncLibraryOpen)
+})
+
+defineExpose({
+  folders,
+  groupFilter,
+  selectFilter,
+})
 </script>
 
 <template>
-  <div class="catalog">
-    <aside class="rail">
+  <div class="catalog" :class="{ 'rail-closed': !railOpen }">
+    <aside id="catalog-rail" class="rail" aria-label="篩選" :inert="!railOpen">
+      <section class="facet library-facet">
+        <button type="button" class="facet-head toggle" @click="libraryOpen = !libraryOpen">
+          <span>收藏與群組</span>
+          <span class="facet-meta">
+            <span v-if="groupFilter === 'fav' || folderFilterId" class="facet-badge">1</span>
+            <span>{{ libraryOpen ? '▴' : '▾' }}</span>
+          </span>
+        </button>
+        <div v-show="libraryOpen" class="facet-body">
+          <div class="facet-list">
+            <button
+              type="button"
+              class="facet-option"
+              :class="{ on: groupFilter === 'fav' }"
+              @click="selectFilter('fav', true)"
+            >
+              <span>我的收藏</span>
+              <em>{{ favorites.length }}</em>
+            </button>
+            <button
+              v-for="folder in folders"
+              :key="folder.id"
+              type="button"
+              class="facet-option"
+              :class="{ on: groupFilter === `folder:${folder.id}` }"
+              @click="selectFilter(`folder:${folder.id}`, true)"
+            >
+              <i class="chip-dot" :style="{ background: folder.color }"></i>
+              <span>{{ folder.name }}</span>
+              <em>{{ folderCount(folder.id) }}</em>
+            </button>
+          </div>
+          <button type="button" class="manage-link" @click="openManage">管理群組</button>
+        </div>
+      </section>
       <section class="facet">
-        <div class="facet-head">大分類</div>
-        <div class="facet-list">
-          <button type="button" class="facet-option" :class="{ on: !groupFilter }" @click="groupFilter = ''; page = 1">
+        <button type="button" class="facet-head toggle" @click="groupsOpen = !groupsOpen">
+          <span>大分類</span>
+          <span class="facet-meta">
+            <span v-if="groupFilter && groupFilter !== 'fav' && !groupFilter.startsWith('folder:')" class="facet-badge">1</span>
+            <span>{{ groupsOpen ? '▴' : '▾' }}</span>
+          </span>
+        </button>
+        <div v-show="groupsOpen" class="facet-list">
+          <button type="button" class="facet-option" :class="{ on: !groupFilter }" @click="selectFilter('')">
             <span>全部</span>
             <em>{{ catalogTotal.toLocaleString() }}</em>
-          </button>
-          <button
-            v-if="favorites.length"
-            type="button"
-            class="facet-option"
-            :class="{ on: groupFilter === 'fav' }"
-            @click="groupFilter = 'fav'; page = 1"
-          >
-            <span>收藏</span>
-            <em>{{ favorites.length }}</em>
           </button>
           <button
             v-for="chip in groupCounts"
@@ -329,7 +517,7 @@ function setPageSize(next: (typeof pageSizes)[number]) {
             type="button"
             class="facet-option"
             :class="{ on: groupFilter === chip.id }"
-            @click="groupFilter = chip.id; page = 1"
+            @click="selectFilter(chip.id)"
           >
             <span>{{ chip.label }}</span>
             <em>{{ chip.count }}</em>
@@ -337,37 +525,64 @@ function setPageSize(next: (typeof pageSizes)[number]) {
         </div>
         <p v-if="protect && hiddenCount" class="hidden-note">已隱藏 {{ hiddenCount }} 筆限制級</p>
       </section>
+      <section class="facet">
+        <button type="button" class="facet-head toggle" @click="filtersOpen = !filtersOpen">
+          <span>篩選</span>
+          <span class="facet-meta">
+            <span v-if="minPopularity || !protect" class="facet-badge">1</span>
+            <span>{{ filtersOpen ? '▴' : '▾' }}</span>
+          </span>
+        </button>
+        <div v-show="filtersOpen" class="facet-list">
+          <button type="button" class="facet-option" :class="{ on: minPopularity === 0 }" @click="setMinPopularity(0)">
+            <span>全部</span>
+          </button>
+          <button type="button" class="facet-option" :class="{ on: minPopularity === 1000 }" @click="setMinPopularity(1000)">
+            <span>>=1000</span>
+          </button>
+          <button type="button" class="facet-option" :class="{ on: minPopularity === 5000 }" @click="setMinPopularity(5000)">
+            <span>>=5000</span>
+          </button>
+          <button type="button" class="facet-option" :class="{ on: protect }" @click="requestProtectChange">
+            <span>保護模式 {{ protect ? '開' : '關' }}</span>
+          </button>
+        </div>
+      </section>
     </aside>
 
     <div class="stage">
-      <div class="toolbar">
-        <input v-model="query" type="search" :placeholder="`搜尋${CATALOG_LABEL[categoryType]}中英文或別名`" @input="page = 1">
-        <div class="tools">
-          <button type="button" :class="{ on: minPopularity === 0 }" @click="minPopularity = 0; page = 1">全部</button>
-          <button type="button" :class="{ on: minPopularity === 1000 }" @click="minPopularity = 1000; page = 1">>=1000</button>
-          <button type="button" :class="{ on: minPopularity === 5000 }" @click="minPopularity = 5000; page = 1">>=5000</button>
-          <button type="button" :class="{ on: protect }" @click="requestProtectChange">保護模式 {{ protect ? '開' : '關' }}</button>
-        </div>
-      </div>
       <p v-if="error" class="banner">{{ error }}</p>
       <p v-else-if="loading" class="banner">正在讀取{{ CATALOG_LABEL[categoryType] }}…</p>
-      <p v-else-if="!paged.length" class="banner">{{ emptyText() }}</p>
-      <div v-else class="pager-row">
-        <div class="tools">
-          <span>PER PAGE</span>
-          <button v-for="size in pageSizes" :key="size" type="button" :class="{ on: pageSize === size }" @click="setPageSize(size)">{{ size }}</button>
+      <template v-else>
+        <div class="active-filters">
+          <strong>{{ totalElements.toLocaleString() }} 筆</strong>
         </div>
-        <WorksPager
-          :current-page="page"
-          :total-pages="totalPages"
-          :total-elements="totalElements"
-          unit="筆"
-          tone="ink"
-          @prev="goToPage(page - 1)"
-          @next="goToPage(page + 1)"
-          @go="goToPage"
-        />
-      </div>
+        <p v-if="!paged.length" class="banner">{{ emptyText() }}</p>
+        <div v-else class="pager-row">
+          <div class="page-tools">
+            <span>每頁</span>
+            <button
+              v-for="size in pageSizes"
+              :key="size"
+              type="button"
+              :class="{ on: pageSize === size }"
+              @click="setPageSize(size)"
+            >
+              {{ size }}
+            </button>
+          </div>
+          <WorksPager
+            :current-page="page"
+            :total-pages="totalPages"
+            :total-elements="totalElements"
+            unit="筆"
+            tone="ink"
+            @prev="goToPage(page - 1)"
+            @next="goToPage(page + 1)"
+            @go="goToPage"
+          />
+        </div>
+      </template>
       <div v-if="paged.length" class="masonry">
         <article
           v-for="tag in paged"
@@ -379,25 +594,34 @@ function setPageSize(next: (typeof pageSizes)[number]) {
             <LibraryThumb :src="hasThumb(tag.previewUrl) ? resolveThumbnailUrl(tag.previewUrl) : ''" :alt="promptText(tag)">
               <div class="placeholder">
                 <strong>{{ tag.labelZh }}</strong>
-                <span>{{ promptText(tag) }}</span>
-                <span>貼文熱度 {{ (tag.popularity ?? 0).toLocaleString() }}</span>
               </div>
             </LibraryThumb>
-            <button v-if="hasThumb(tag.previewUrl)" class="ov-full" type="button" aria-label="預覽" @click.stop="preview = tag">
+            <button class="ov-full edge lower" type="button" aria-label="預覽" @click.stop="preview = tag">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
             </button>
-            <button class="love" type="button" :aria-pressed="favorite(tag.tagEn)" @click.stop="toggleFavorite(tag)">
+            <button
+              class="love in-frame"
+              type="button"
+              :aria-pressed="favorite(tag.tagEn)"
+              :aria-label="favorite(tag.tagEn) ? '取消收藏' : '收藏'"
+              @click.stop="toggleFavorite(tag)"
+            >
               {{ favorite(tag.tagEn) ? '♥' : '♡' }}
             </button>
-            <button class="folder" type="button" @click.stop="openFolder(tag, $event)">
+            <button
+              class="folder"
+              type="button"
+              :aria-label="folderColor(tag.tagEn) ? '已分類' : '加入群組'"
+              @click.stop="openFolder(tag, $event)"
+            >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path :fill="folderColor(tag.tagEn) || '#fff'" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" />
               </svg>
             </button>
-            <div class="actions">
-              <button type="button" @click.stop="emit('toggle', tag, $event)">{{ selected(tag) ? '✓ 已加入' : '加入 Prompt' }}</button>
+            <div class="artist-actions">
+              <button type="button" @click.stop="emit('toggle', tag, $event)">{{ selected(tag) ? '✓ 已加入' : '＋ 加入' }}</button>
               <button type="button" @click.stop="copyTag(tag)">
-                {{ copiedKey === `${tag.group}:${tag.tagEn}` ? '已複製' : copiedKey === `${tag.group}:${tag.tagEn}-fail` ? '複製失敗' : '複製 Prompt' }}
+                {{ copiedKey === `${tag.group}:${tag.tagEn}` ? '已複製' : copiedKey === `${tag.group}:${tag.tagEn}-fail` ? '複製失敗' : '複製' }}
               </button>
             </div>
           </div>
@@ -409,11 +633,29 @@ function setPageSize(next: (typeof pageSizes)[number]) {
           </div>
         </article>
       </div>
+      <div v-if="!loading && !error && paged.length" class="pager-row">
+        <WorksPager
+          :current-page="page"
+          :total-pages="totalPages"
+          :total-elements="totalElements"
+          unit="筆"
+          tone="ink"
+          @prev="goToPage(page - 1)"
+          @next="goToPage(page + 1)"
+          @go="goToPage"
+        />
+      </div>
     </div>
 
     <div v-if="preview" class="sheet" @click.self="preview = null">
       <figure class="preview">
-        <img v-if="hasThumb(preview.previewUrl)" :src="resolveThumbnailUrl(preview.previewUrl)" :alt="promptText(preview)">
+        <img
+          v-if="hasThumb(preview.previewUrl)"
+          :src="resolveThumbnailUrl(preview.previewUrl)"
+          :alt="promptText(preview)"
+          loading="lazy"
+          decoding="async"
+        >
         <div v-else class="placeholder preview-ph">
           <strong>{{ preview.labelZh }}</strong>
           <span>{{ promptText(preview) }}</span>
@@ -447,11 +689,55 @@ function setPageSize(next: (typeof pageSizes)[number]) {
           <span>{{ folder.name }}</span>
           <em>{{ links.some((item) => item.categoryId === folder.id && item.tagEn === menuTag) ? '✓' : '' }}</em>
         </button>
+        <p v-if="!folders.length" class="pop-empty">還沒有群組</p>
         <form @submit.prevent="addFolder">
           <input v-model="newFolderName" maxlength="40" placeholder="新群組名稱">
           <button type="submit">新增</button>
         </form>
+        <button class="manage" type="button" @click="openManage">+ 管理群組</button>
       </div>
+    </div>
+
+    <div v-if="manageOpen" class="sheet" @click.self="manageOpen = false">
+      <section class="category-modal" role="dialog" aria-labelledby="manage-title">
+        <header>
+          <h2 id="manage-title">管理群組</h2>
+          <button type="button" @click="manageOpen = false">關閉</button>
+        </header>
+        <form @submit.prevent="addFolder">
+          <input v-model="newFolderName" maxlength="40" placeholder="新群組名稱">
+          <div class="swatches">
+            <button
+              v-for="color in ARTIST_CATEGORY_COLORS"
+              :key="color"
+              type="button"
+              :class="{ on: newFolderColor === color }"
+              :style="{ background: color }"
+              :aria-label="color"
+              @click="newFolderColor = color"
+            ></button>
+          </div>
+          <button class="add" type="submit">新增群組</button>
+        </form>
+        <ul>
+          <li v-for="folder in folders" :key="folder.id">
+            <input :value="folder.name" maxlength="40" @change="renameFolder(folder, ($event.target as HTMLInputElement).value)">
+            <div class="swatches">
+              <button
+                v-for="color in ARTIST_CATEGORY_COLORS"
+                :key="color"
+                type="button"
+                :class="{ on: folder.color === color }"
+                :style="{ background: color }"
+                :aria-label="color"
+                @click="recolorFolder(folder, color)"
+              ></button>
+            </div>
+            <span>{{ folderCount(folder.id) }}</span>
+            <button type="button" @click="removeFolder(folder)">刪除</button>
+          </li>
+        </ul>
+      </section>
     </div>
   </div>
 </template>
@@ -467,37 +753,171 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   font-family: 'Microsoft JhengHei', '微軟正黑體', 'Noto Sans TC', sans-serif;
   font-size: 16px;
   font-weight: 500;
+  transition: grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1), gap 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.catalog.rail-closed {
+  grid-template-columns: 0 minmax(0, 1fr);
+  gap: 0;
 }
 
 .rail {
+  display: flex;
   min-width: 0;
+  flex-direction: column;
+  gap: 10px;
   overflow: auto;
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.catalog.rail-closed .rail {
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .facet {
-  border: 1px solid #d6c4a8;
-  border-radius: 14px;
-  background: #fff8ee;
-  padding: 12px;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 12px;
+  background: #fffdf8;
 }
 
 .facet-head {
-  margin-bottom: 8px;
+  margin-bottom: 0;
+  color: var(--ink-dark, #1e2420);
+  font-weight: 600;
+}
+
+.facet-head.toggle {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  padding: 8px 10px;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.facet-head.toggle:hover {
+  background: rgba(229, 185, 107, 0.22);
+}
+
+.library-facet .facet-head.toggle {
+  margin-bottom: 0;
+}
+
+.library-facet .facet-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.facet-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.facet-badge {
+  min-width: 18px;
+  border-radius: 999px;
+  background: #e8b84a;
+  padding: 0 6px;
   color: #111827;
-  font-weight: 700;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.chip-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+}
+
+.manage-link {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px;
+  color: var(--ink-dark, #1e2420);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.manage-link:hover {
+  border-color: rgba(229, 185, 107, 0.9);
+  background: rgba(229, 185, 107, 0.28);
+  box-shadow: inset 3px 0 0 var(--sunlight-gold, #e5b96b);
 }
 
 .facet-list {
   display: grid;
-  gap: 4px;
+  gap: 2px;
+  padding: 0 8px 8px;
 }
 
-.facet-option,
+.library-facet .facet-list {
+  padding: 0;
+}
+
+.facet-option {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px;
+  color: var(--ink-dark, #1e2420);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.facet-option:hover {
+  border-color: rgba(229, 185, 107, 0.9);
+  background: rgba(229, 185, 107, 0.28);
+  box-shadow: inset 3px 0 0 var(--sunlight-gold, #e5b96b);
+}
+
+.facet-option.on {
+  border-color: var(--sunlight-gold, #e5b96b);
+  background: var(--sunlight-gold, #e5b96b);
+  box-shadow: none;
+}
+
+.facet-option.on:hover {
+  border-color: #c9963d;
+  background: #efc98a;
+}
+
 .tools button,
 .actions button,
 .dialog button,
 .folder-pop button,
-.folder-pop form button {
+.folder-pop form button,
+.category-modal header button,
+.category-modal .add,
+.category-modal li > button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -514,19 +934,29 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   text-align: left;
 }
 
-.facet-option.on,
 .tools button.on {
   background: #e8b84a;
   border-color: #c4921f;
 }
 
+.facet-option span {
+  flex: 1;
+  min-width: 0;
+}
+
 .facet-option em {
+  margin-left: auto;
   color: #1f2937;
   font-style: normal;
   font-weight: 700;
 }
 
-.hidden-note,
+.hidden-note {
+  margin: 0;
+  padding: 0 10px 8px;
+  color: #1f2937;
+}
+
 .banner,
 .meta span,
 .meta em,
@@ -547,6 +977,44 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   display: grid;
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0 0 4px;
+  padding: 4px 0;
+  color: var(--ink-dark);
+  font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.page-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-dark);
+  font-size: 16px;
+  font-weight: 560;
+}
+
+.page-tools button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--paper-aged);
+  padding: 0 12px;
+  color: var(--ink-dark);
+  cursor: pointer;
+}
+
+.page-tools button.on {
+  background: var(--sunlight-gold);
+  color: var(--ink-dark);
 }
 
 .toolbar input {
@@ -577,8 +1045,8 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
@@ -589,6 +1057,9 @@ function setPageSize(next: (typeof pageSizes)[number]) {
 }
 
 .card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
@@ -601,9 +1072,14 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   position: relative;
   overflow: hidden;
   aspect-ratio: 297 / 445;
+  border: 0;
   border-radius: 16px;
-  background: #efe6d6;
-  box-shadow: 0 0 0 1px rgba(17, 17, 17, 0.08);
+  background: #eae6df;
+  box-shadow: 0 0 0 1px rgba(17, 17, 17, 0.08), 0 1px 2px rgba(17, 17, 17, 0.04), 0 10px 24px rgba(17, 17, 17, 0.06);
+}
+
+.card:hover .frame {
+  box-shadow: 0 0 0 1px rgba(17, 17, 17, 0.16), 0 1px 2px rgba(17, 17, 17, 0.04), 0 14px 32px rgba(17, 17, 17, 0.1);
 }
 
 .frame :deep(img) {
@@ -632,29 +1108,26 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   font-weight: 700;
 }
 
-.love,
-.folder,
-.ov-full {
-  position: absolute;
-  top: 8px;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid #fff;
-  border-radius: 8px;
-  background: rgba(17, 17, 17, 0.45);
-  color: #fff;
-  cursor: pointer;
+.card.no-thumb .artist-actions,
+.frame:has(.thumb-fallback) .artist-actions {
+  opacity: 1;
 }
 
-.love { right: 8px; }
-.folder { right: 40px; padding: 0; }
-.ov-full { left: 8px; }
-.folder svg { width: 16px; height: 16px; }
-.ov-full svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 1.8; }
+.ov-full.edge {
+  top: 40px;
+  opacity: 0;
+}
 
-.actions {
+.ov-full.edge.lower {
+  top: 72px;
+}
+
+.card:hover .ov-full.edge,
+.card:focus-within .ov-full.edge {
+  opacity: 1;
+}
+
+.artist-actions {
   position: absolute;
   right: 8px;
   bottom: 8px;
@@ -665,10 +1138,117 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   opacity: 0;
 }
 
-.card:hover .actions,
-.card:focus-within .actions,
-.card.no-thumb .actions {
+.card:hover .artist-actions,
+.card:focus-within .artist-actions {
   opacity: 1;
+}
+
+.artist-actions button {
+  border: 1px solid #fff;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.55);
+  padding: 0 8px;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 28px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.artist-actions button:hover {
+  background: #fff;
+  color: #111;
+}
+
+.ov-full {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.35);
+  padding: 0;
+  cursor: pointer;
+}
+
+.ov-full svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.ov-full:hover {
+  background: #fff;
+}
+
+.ov-full:hover svg {
+  stroke: #111;
+}
+
+.love.in-frame,
+.ov-full.edge {
+  z-index: 2;
+}
+
+.love.in-frame {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.35);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.love.in-frame[aria-pressed='true'] {
+  color: #ff5a74;
+}
+
+.folder {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.35);
+  padding: 0;
+  cursor: pointer;
+}
+
+.folder svg {
+  width: 16px;
+  height: 16px;
+  transform: translateX(1px);
+}
+
+.actions {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: none;
 }
 
 .actions button {
@@ -801,6 +1381,12 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   gap: 6px;
 }
 
+.folder-pop form button {
+  width: auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+
 .folder-pop input {
   border: 1px solid #c4b39a;
   border-radius: 8px;
@@ -809,9 +1395,159 @@ function setPageSize(next: (typeof pageSizes)[number]) {
   font: inherit;
 }
 
+.folder-pop .manage {
+  justify-content: flex-start;
+}
+
+.pop-empty {
+  margin: 0;
+  color: #1f2937;
+  font-size: 14px;
+}
+
+.category-modal {
+  width: min(440px, calc(100vw - 32px));
+  border: 1px solid #d6c4a8;
+  border-radius: 16px;
+  background: #fff8ee;
+  padding: 16px;
+  color: #111827;
+}
+
+.category-modal header,
+.category-modal li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.category-modal header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.category-modal h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.category-modal form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.category-modal form input {
+  grid-column: 1 / -1;
+}
+
+.category-modal header button,
+.category-modal .add,
+.category-modal li > button {
+  width: auto;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 6px 12px;
+}
+
+.category-modal input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #c4b39a;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 6px 8px;
+  color: #111827;
+  font: inherit;
+}
+
+.category-modal ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-modal li {
+  margin-top: 8px;
+}
+
+.swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.swatches button {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+}
+
+.swatches button.on {
+  outline: 2px solid #c4921f;
+  outline-offset: 2px;
+}
+
 @media (max-width: 840px) {
-  .catalog {
-    grid-template-columns: 1fr;
+  .library-facet .facet-body {
+    max-height: 220px;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .catalog,
+  .catalog.rail-closed {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .rail,
+  .catalog.rail-closed .rail {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 12;
+    width: min(320px, 86vw);
+    height: 100svh;
+    padding: 16px 12px 24px;
+    overflow: auto;
+    background: var(--paper-cream, #f6efe3);
+    box-shadow: 8px 0 24px rgba(17, 17, 17, 0.14);
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-105%);
+    transition: transform 220ms ease;
+  }
+
+  .catalog:not(.rail-closed) .rail {
+    transform: translateX(0);
+  }
+
+  .facet-head.toggle,
+  .facet-option,
+  .tools button,
+  .page-tools button,
+  .manage-link {
+    min-height: 44px;
+  }
+
+  .facet-option {
+    align-items: center;
+  }
+
+  .pager-row {
+    justify-content: center;
+  }
+}
+
+@media (hover: none), (max-width: 760px) {
+  .artist-actions,
+  .ov-full.edge {
+    opacity: 1;
   }
 }
 </style>

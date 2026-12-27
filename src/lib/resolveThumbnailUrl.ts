@@ -9,7 +9,7 @@ export function resolveThumbnailUrl(url: string | null | undefined): string {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed
   }
-  if (trimmed.startsWith('/api/')) {
+  if (trimmed.startsWith('/api/') || trimmed.startsWith('/files/')) {
     const base = (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
     return `${base}${trimmed}`
   }

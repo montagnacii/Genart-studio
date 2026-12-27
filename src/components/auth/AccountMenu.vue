@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
+import { resolveThumbnailUrl } from '../../lib/resolveThumbnailUrl'
 
 const props = withDefaults(defineProps<{
   extra?: { id: string; label: string }[]
@@ -14,7 +16,8 @@ const emit = defineEmits<{
   pick: [id: string]
 }>()
 
-const { user, isAdmin, openAccount, logout } = useAuth()
+const router = useRouter()
+const { user, isAdmin, logout } = useAuth()
 const visibleExtra = computed(() => props.extra.filter((item) => {
   if (item.id === 'about') {
     return false
@@ -26,6 +29,12 @@ const visibleExtra = computed(() => props.extra.filter((item) => {
 }))
 const isOpen = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
+const avatarFailed = ref(false)
+const avatarSrc = computed(() => (avatarFailed.value ? '' : resolveThumbnailUrl(user.value?.avatarUrl)))
+
+watch(() => user.value?.avatarUrl, () => {
+  avatarFailed.value = false
+})
 
 function closeMenu() {
   isOpen.value = false
@@ -40,12 +49,9 @@ function onPick(id: string) {
   emit('pick', id)
 }
 
-function onAccountInfo() {
-  if (!isAdmin.value) {
-    return
-  }
+function onProfile() {
   closeMenu()
-  openAccount()
+  void router.push('/profile')
 }
 
 function onLogout() {
@@ -84,7 +90,10 @@ onUnmounted(() => {
       aria-controls="account-menu"
       @click="toggleMenu"
     >
-      <span class="avatar" aria-hidden="true">{{ user.initials }}</span>
+      <span class="avatar" aria-hidden="true">
+        <img v-if="avatarSrc" :src="avatarSrc" alt="" @error="avatarFailed = true">
+        <template v-else>{{ user.initials }}</template>
+      </span>
       <span class="account-name">{{ user.name }}</span>
       <svg v-if="props.surface === 'glass'" class="chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
         <path d="M4 6.2 8 10.2 12 6.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -97,7 +106,7 @@ onUnmounted(() => {
       role="menu"
     >
       <p class="dropdown-note">{{ user.label }}</p>
-      <button type="button" role="menuitem">帳號管理</button>
+      <button type="button" role="menuitem" @click="onProfile">個人主頁</button>
       <button
         v-for="item in visibleExtra"
         :key="item.id"
@@ -107,7 +116,6 @@ onUnmounted(() => {
       >
         {{ item.label }}
       </button>
-      <button v-if="isAdmin" type="button" role="menuitem" @click="onAccountInfo">帳號資訊</button>
       <button type="button" role="menuitem" @click="onLogout">登出</button>
     </div>
   </div>
@@ -145,10 +153,18 @@ onUnmounted(() => {
   height: 1.9rem;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   border-radius: 999px;
   background: var(--color-accent);
   color: #161616;
   font-size: 0.85rem;
+}
+
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .account-name {

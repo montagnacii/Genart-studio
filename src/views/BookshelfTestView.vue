@@ -1,27 +1,131 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { shelfTestBooks } from '@/data/shelfTestBooks'
-import ShelfLibraryStage from '@/components/book3d/ShelfLibraryStage.vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { listPublicCollections, type ArtworkCollection } from '@/api/collectionApi'
+import ShelfLibraryStage, { type ShelfBookSpec } from '@/components/book3d/ShelfLibraryStage.vue'
+import type { ActiveSpreadInfo } from '@/lib/book3d/collectionBookCache'
+import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
-const sigils: Record<string, string> = {
-  greenhouse: 'M12 21V10M12 14c-3.2-.4-5-2.4-5-5 2.6.2 4.4 1.6 5 3.2C13 10.6 14.8 9.2 17 9c0 2.6-1.8 4.6-5 5z',
-  specimens: 'M12 3.5 19 7.5v9L12 20.5 5 16.5v-9L12 3.5z',
-  night: 'M15.5 4.5a6.5 6.5 0 1 0 4 11.2 5.2 5.2 0 0 1-4-11.2z',
-  fern: 'M5 19c4-1 6.2-3.4 7-7 .8 3.6 3 6 7 7M12 12V4M12 9c2.2-1.4 3.6-1.2 5-.2M12 12c2.4.2 3.8 1.2 5 2.6',
-  pollen: 'M12 9.2 13.4 12l2.8.4-2 2 .5 2.8L12 15.8 9.3 17.2l.5-2.8-2-2 2.8-.4L12 9.2zM12 4v2.2M12 17.8V20M4.8 7.2l1.8 1.2M17.4 15.6l1.8 1.2M4.8 16.8l1.8-1.2M17.4 8.4l1.8-1.2',
-  moss: 'M8 14.5a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4zM14.2 11.2a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5zM15.2 16.8a2 2 0 1 1 0-4 2 2 0 0 1 0 4z',
-  seed: 'M12 20c-3.2-2.4-5-5.6-5-9.2C7 6.4 9.2 4 12 4s5 2.4 5 6.8c0 3.6-1.8 6.8-5 9.2z',
-  glass: 'M7 20V8.5L12 4l5 4.5V20M7 12h10M12 8.5V20',
-  dusk: 'M12 16a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM12 4.5v1.8M12 17.7v1.8M5.2 6.2l1.3 1.3M17.5 16.5l1.3 1.3M4.5 12h1.8M17.7 12h1.8M5.2 17.8l1.3-1.3M17.5 7.5l1.3-1.3',
-  ink: 'M12 4s4.2 4.6 4.2 8.2A4.2 4.2 0 0 1 12 16.4 4.2 4.2 0 0 1 7.8 12.2C7.8 8.6 12 4 12 4zM9.2 19.2h5.6',
+const sigilList = [
+  'M12 21V10M12 14c-3.2-.4-5-2.4-5-5 2.6.2 4.4 1.6 5 3.2C13 10.6 14.8 9.2 17 9c0 2.6-1.8 4.6-5 5z',
+  'M12 3.5 19 7.5v9L12 20.5 5 16.5v-9L12 3.5z',
+  'M15.5 4.5a6.5 6.5 0 1 0 4 11.2 5.2 5.2 0 0 1-4-11.2z',
+  'M5 19c4-1 6.2-3.4 7-7 .8 3.6 3 6 7 7M12 12V4M12 9c2.2-1.4 3.6-1.2 5-.2M12 12c2.4.2 3.8 1.2 5 2.6',
+  'M12 20c-3.2-2.4-5-5.6-5-9.2C7 6.4 9.2 4 12 4s5 2.4 5 6.8c0 3.6-1.8 6.8-5 9.2z',
+]
+
+function parseHexTint(hex: string | null | undefined): number {
+  const cleaned = (hex ?? '').trim().replace(/^#/, '')
+  const parsed = Number.parseInt(cleaned, 16)
+  return Number.isFinite(parsed) ? parsed : 0x2d5a43
 }
 
-const catalogue = shelfTestBooks
+function yearOf(dateStr: string): string {
+  const d = new Date(dateStr)
+  return Number.isNaN(d.getTime()) ? '' : String(d.getFullYear())
+}
 
-const stage = ref<{ activate: (id: string | null) => void } | null>(null)
+const collections = ref<ArtworkCollection[]>([])
+const isLoading = ref(true)
+
+const shelfBooks = computed<ShelfBookSpec[]>(() =>
+  collections.value.map((col) => ({
+    id: String(col.id),
+    shelf: col.shelfRow === 0 ? 0 : 1,
+    width: Math.max(0.45, Math.min(1.3, col.spineWidth || 0.85)),
+    height: 1,
+    tint: parseHexTint(col.spineColor),
+    frontCoverUrl: resolveThumbnailUrl(col.frontCoverUrl) || null,
+    spineImageUrl: resolveThumbnailUrl(col.spineImageUrl) || null,
+    backCoverUrl: resolveThumbnailUrl(col.backCoverUrl) || null,
+  })),
+)
+
+const catalogue = computed(() =>
+  collections.value.map((col, idx) => ({
+    id: String(col.id),
+    title: col.title,
+    volume: col.volumeLabel || `Vol. ${String(idx + 1).padStart(2, '0')}`,
+    year: yearOf(col.createdAt),
+    sigil: sigilList[idx % sigilList.length]!,
+  })),
+)
+
+onMounted(async () => {
+  try {
+    collections.value = await listPublicCollections()
+  } catch {
+    collections.value = []
+  } finally {
+    isLoading.value = false
+  }
+})
+
+const stage = ref<{
+  activate: (id: string | null) => void
+  flipPrev: () => void
+  flipNext: () => void
+} | null>(null)
 const active = ref<string | null>(null)
+const spreadInfo = ref<ActiveSpreadInfo | null>(null)
+const copiedPrompt = ref(false)
+let copiedTimer: number | null = null
 const rail = ref<HTMLElement | null>(null)
 const dragging = ref(false)
+
+const showWorkToolbar = computed(
+  () => Boolean(active.value && spreadInfo.value && !spreadInfo.value.isIntro && spreadInfo.value.workId),
+)
+
+async function copyCurrentPrompt() {
+  const prompt = spreadInfo.value?.positivePrompt
+  if (!prompt) {
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(prompt)
+    copiedPrompt.value = true
+    if (copiedTimer !== null) {
+      window.clearTimeout(copiedTimer)
+    }
+    copiedTimer = window.setTimeout(() => {
+      copiedPrompt.value = false
+      copiedTimer = null
+    }, 1600)
+  } catch {
+    // 瀏覽器不支援或拒絕剪貼簿權限時安靜忽略
+  }
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (!active.value) {
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    stage.value?.flipNext()
+  } else if (event.key === 'ArrowLeft') {
+    stage.value?.flipPrev()
+  } else if (event.key === 'Escape') {
+    stage.value?.activate(null)
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  if (copiedTimer !== null) {
+    window.clearTimeout(copiedTimer)
+  }
+})
+
+watch(
+  () => spreadInfo.value?.workId,
+  () => {
+    copiedPrompt.value = false
+  },
+)
 
 let drag: { x: number; left: number } | null = null
 let dragged = false
@@ -94,11 +198,54 @@ watch(active, (id) => {
 <template>
   <section class="scene" aria-label="書櫃測試區域">
     <div class="stage">
-      <ShelfLibraryStage ref="stage" class="books" @choose="active = $event" />
+      <ShelfLibraryStage
+        ref="stage"
+        class="books"
+        :books="shelfBooks"
+        @choose="active = $event"
+        @spread-change="spreadInfo = $event"
+      />
       <RouterLink class="leave" to="/">返回首頁</RouterLink>
     </div>
+
+    <Transition name="bar-fade">
+      <div v-if="showWorkToolbar && spreadInfo" class="reader-bar" role="toolbar" aria-label="作品頁工具列">
+        <button
+          type="button"
+          class="reader-arrow"
+          :disabled="spreadInfo.spread <= 0"
+          aria-label="上一頁"
+          @click="stage?.flipPrev()"
+        >
+          ‹
+        </button>
+        <span class="reader-page">
+          作品 {{ spreadInfo.workIndex + 1 }} / {{ spreadInfo.totalWorks }}
+        </span>
+        <button
+          type="button"
+          class="reader-arrow"
+          :disabled="spreadInfo.spread >= spreadInfo.totalSpreads - 1"
+          aria-label="下一頁"
+          @click="stage?.flipNext()"
+        >
+          ›
+        </button>
+        <span class="reader-sep" aria-hidden="true" />
+        <button
+          type="button"
+          class="reader-action"
+          :class="{ copied: copiedPrompt }"
+          :disabled="!spreadInfo.positivePrompt"
+          @click="copyCurrentPrompt"
+        >
+          複製提示詞
+        </button>
+      </div>
+    </Transition>
     <nav class="catalogue" aria-label="書架書名">
       <div
+        v-if="catalogue.length > 0"
         ref="rail"
         class="rail"
         :class="{ dragging }"
@@ -118,13 +265,14 @@ watch(active, (id) => {
           <span class="year">{{ book.year }}</span>
           <span class="mark">
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path :d="sigils[book.id]" />
+              <path :d="book.sigil" />
             </svg>
             {{ book.volume }}
           </span>
           <strong>{{ book.title }}</strong>
         </button>
       </div>
+      <p v-else-if="!isLoading" class="shelf-empty-note">目前尚無公開作品集，書架為空</p>
     </nav>
   </section>
 </template>
@@ -163,6 +311,15 @@ watch(active, (id) => {
   font-size: 15px;
   line-height: 1.2;
   text-decoration: none;
+}
+
+.shelf-empty-note {
+  margin: 0;
+  padding: 3.4rem 1.5rem 1.1rem;
+  color: rgba(58, 42, 28, 0.65);
+  font-size: 0.92rem;
+  letter-spacing: 0.08em;
+  text-align: center;
 }
 
 .catalogue {
@@ -275,5 +432,104 @@ watch(active, (id) => {
 
 .rail button.on strong {
   box-shadow: inset 0 -1px 0 #9a7342;
+}
+
+.reader-bar {
+  position: absolute;
+  bottom: 142px;
+  left: 50%;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border: 1px solid rgba(58, 42, 28, 0.24);
+  border-radius: 999px;
+  background: rgba(252, 247, 238, 0.88);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(42, 28, 16, 0.14);
+  color: #2f2318;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.reader-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #3a2a1c;
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.reader-arrow:hover:not(:disabled) {
+  background: rgba(58, 42, 28, 0.1);
+}
+
+.reader-arrow:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.reader-page {
+  min-width: 72px;
+  text-align: center;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+  color: #4d3b2a;
+}
+
+.reader-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(58, 42, 28, 0.2);
+  margin: 0 2px;
+}
+
+.reader-action {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #2f2318;
+  font: inherit;
+  font-size: 13.5px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.reader-action:hover:not(:disabled) {
+  background: rgba(58, 42, 28, 0.08);
+  color: #1c130b;
+}
+
+.reader-action:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.reader-action.copied {
+  color: #2d6a4f;
+  font-weight: 600;
+}
+
+.bar-fade-enter-active,
+.bar-fade-leave-active {
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.bar-fade-enter-from,
+.bar-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
 }
 </style>

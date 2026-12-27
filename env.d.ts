@@ -19,6 +19,7 @@ interface ImportMetaEnv {
   readonly VITE_PUBLIC_PROMPT_LIBRARY_API_URL?: string
   readonly VITE_PROMPT_LIBRARY_USE_JAVA?: string
   readonly VITE_GOOGLE_CLIENT_ID?: string
+  readonly VITE_ENABLE_THEME_PARSE?: string
 }
 
 interface ImportMeta {

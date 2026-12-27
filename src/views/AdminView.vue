@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import AdminBookDesignPanel from '@/components/admin/AdminBookDesignPanel.vue'
 import StatsBoard from '@/components/admin/StatsBoard.vue'
 import ImageConversionPanel from '@/components/admin/ImageConversionPanel.vue'
 import { useAuth } from '@/composables/useAuth'
@@ -35,6 +37,8 @@ async function ping() {
     <p class="section-kicker">Admin</p>
     <h1 class="section-title">後台</h1>
     <p class="section-copy">{{ status }}</p>
+    <p class="studio-link"><RouterLink to="/admin/pixai">打開 PixAI 生圖工作台</RouterLink></p>
+    <AdminBookDesignPanel />
     <ImageConversionPanel />
     <StatsBoard />
   </article>
@@ -43,5 +47,9 @@ async function ping() {
 <style scoped>
 .admin h1 {
   font-size: clamp(2rem, 5vw, 3rem);
+}
+
+.studio-link {
+  margin: 0.75rem 0 0;
 }
 </style>

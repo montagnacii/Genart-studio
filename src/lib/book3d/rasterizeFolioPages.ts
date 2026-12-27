@@ -533,6 +533,329 @@ export function rasterAnalysisTexture(work: CatalogWork, workIndex: number, anis
   return toTexture(canvas, anisotropy)
 }
 
+export type CollectionBookIntroData = {
+  title: string
+  volumeLabel: string | null
+  description: string | null
+  ownerName: string
+  artworkCount: number
+  year: string
+}
+
+export type CollectionBookWorkData = {
+  id: number
+  title: string
+  sourceTool: string | null
+  positivePrompt: string | null
+  parameters: Record<string, string>
+  width: number | null
+  height: number | null
+}
+
+function cleanModelFileName(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return ''
+  }
+  // 保留 LoRA 權重標記（例如 name (0.8) 或 <lora:name:0.8>），只去掉前面的資料夾路徑與副檔名
+  return trimmed
+    .replace(/(?:^|[,;\s])(?:[A-Za-z0-9_.-]+[\\/])+/g, (m) => (m.startsWith(',') || m.startsWith(';') || m.startsWith(' ') ? m[0] : ''))
+    .replace(/\.(safetensors|ckpt|pt|bin|pth)\b/gi, '')
+    .trim()
+}
+
+function drawCappedLines(
+  context: CanvasRenderingContext2D,
+  lines: string[],
+  x: number,
+  y: number,
+  lineHeight: number,
+  maxLines: number,
+  maxY: number,
+  center: boolean,
+) {
+  context.textAlign = center ? 'center' : 'left'
+  let cursor = y
+  const limit = Math.min(lines.length, maxLines)
+  for (let i = 0; i < limit; i += 1) {
+    if (cursor + lineHeight > maxY) {
+      context.fillText('…', x, cursor)
+      return maxY
+    }
+    const isLastCapped = i === limit - 1 && lines.length > limit
+    const text = isLastCapped ? `${lines[i]!.replace(/[,，\s]+$/, '')}…` : lines[i]!
+    context.fillText(text, x, cursor)
+    cursor += lineHeight
+  }
+  return cursor
+}
+
+function pickCuratedSpecs(work: CollectionBookWorkData): Array<[string, string]> {
+  const rows: Array<[string, string]> = []
+  if (work.sourceTool && work.sourceTool.trim()) {
+    rows.push(['來源工具', work.sourceTool.trim()])
+  }
+  if (work.width && work.height) {
+    rows.push(['尺寸', `${work.width} × ${work.height}`])
+  }
+
+  const entries = Object.entries(work.parameters ?? {})
+    .map(([k, v]) => [k.trim(), String(v ?? '').trim()] as const)
+    .filter(([k, v]) => Boolean(k && v))
+
+  const findByKeys = (matcher: (lowKey: string) => boolean): Array<[string, string]> =>
+    entries.filter(([k]) => matcher(k.toLowerCase())).map(([k, v]) => [k, v])
+
+  const models = findByKeys(
+    (k) =>
+      k === 'model' ||
+      k === 'checkpoint' ||
+      k === 'base model' ||
+      (k.includes('model') && !k.includes('hash') && !k.includes('lora')),
+  )
+  if (models.length) {
+    const cleaned = models.map(([, v]) => cleanModelFileName(v)).filter(Boolean)
+    if (cleaned.length) {
+      rows.push(['Model', cleaned.join(' / ')])
+    }
+  }
+
+  const loras = findByKeys((k) => k.includes('lora') && !k.includes('hash'))
+  if (loras.length) {
+    const cleaned = loras.map(([, v]) => cleanModelFileName(v)).filter(Boolean)
+    if (cleaned.length) {
+      rows.push(['LoRA', cleaned.join(', ')])
+    }
+  }
+
+  const numericSpecs: Array<{ label: string; match: (k: string) => boolean }> = [
+    { label: 'Steps', match: (k) => k === 'steps' || k === 'sampling steps' },
+    { label: 'CFG', match: (k) => k === 'cfg' || k === 'cfg scale' || k === 'guidance' },
+    { label: 'Sampler', match: (k) => k === 'sampler' || k === 'sampler_name' },
+    { label: 'Scheduler', match: (k) => k === 'scheduler' || k === 'schedule type' },
+    { label: 'Seed', match: (k) => k === 'seed' },
+  ]
+
+  for (const spec of numericSpecs) {
+    const hit = entries.find(([k]) => spec.match(k.toLowerCase()))
+    if (hit) {
+      rows.push([spec.label, hit[1]])
+    }
+  }
+
+  return rows
+}
+
+export function rasterCollectionIntroTexture(intro: CollectionBookIntroData, anisotropy: number) {
+  const { canvas, context } = makeContext()
+  fillPaper(context)
+  const width = PAGE_W
+  const height = PAGE_H
+  const maxY = height * 0.78
+  let y = height * 0.17
+
+  const vol = (intro.volumeLabel || 'COLLECTION').toUpperCase()
+  context.fillStyle = MUTED
+  context.font = '22px "Cormorant Garamond", "Noto Serif TC", serif'
+  context.textAlign = 'center'
+  context.fillText(vol, width / 2, y)
+  y += 62
+
+  context.fillStyle = INK
+  context.font = '600 48px "Cormorant Garamond", "Noto Serif TC", serif'
+  const titleLines = layoutLines(context, intro.title || '未命名作品集', width * 0.72)
+  y = drawCappedLines(context, titleLines, width / 2, y, 60, 3, maxY, true)
+  y += 22
+
+  // 細線分隔裝飾
+  context.strokeStyle = 'rgba(58, 42, 34, 0.32)'
+  context.lineWidth = 1.5
+  context.beginPath()
+  context.moveTo(width * 0.34, y)
+  context.lineTo(width * 0.66, y)
+  context.stroke()
+  y += 50
+
+  const descText =
+    intro.description?.trim() ||
+    '本冊依收錄順序展開作品。左頁為作品圖像，右頁為生成提示詞與重點參數。'
+  context.fillStyle = BODY
+  context.font = '25px "Cormorant Garamond", "Noto Serif TC", serif'
+  const descLines = layoutLines(context, descText, width * 0.7)
+  drawCappedLines(context, descLines, width / 2, y, 40, 11, maxY, true)
+
+  // 底部典藏落款：作者 · 收錄作品數 · 年份
+  const footerY = height * 0.835
+  context.strokeStyle = 'rgba(58, 42, 34, 0.2)'
+  context.lineWidth = 1
+  context.beginPath()
+  context.moveTo(width * 0.28, footerY - 30)
+  context.lineTo(width * 0.72, footerY - 30)
+  context.stroke()
+
+  context.fillStyle = MUTED
+  context.font = '21px "Cormorant Garamond", "Noto Serif TC", serif'
+  context.textAlign = 'center'
+  const metaParts = [
+    `策展 · ${intro.ownerName || '創作者'}`,
+    `收錄 ${intro.artworkCount} 幅作品`,
+    intro.year ? intro.year : '',
+  ].filter(Boolean)
+  context.fillText(metaParts.join('  ｜  '), width / 2, footerY + 4)
+
+  writeFolio(context, 'i')
+  return toTexture(canvas, anisotropy)
+}
+
+export function rasterCollectionPlateTexture(
+  image: CanvasImageSource | null,
+  workIndex: number,
+  title: string,
+  anisotropy: number,
+) {
+  const { canvas, context } = makeContext()
+  fillPaper(context)
+  const width = PAGE_W
+  const height = PAGE_H
+
+  // 頁首編號
+  context.fillStyle = MUTED
+  context.font = '22px "Cormorant Garamond", "Noto Serif TC", serif'
+  context.textAlign = 'center'
+  context.fillText(`PLATE · ${String(workIndex + 1).padStart(2, '0')}`, width / 2, height * 0.095)
+
+  // 作品標題移至左頁上方
+  context.fillStyle = INK
+  context.font = '600 32px "Cormorant Garamond", "Noto Serif TC", serif'
+  const headingLines = layoutLines(context, title || `作品 ${workIndex + 1}`, width * 0.76)
+  const titleEndY = drawCappedLines(context, headingLines, width / 2, height * 0.138, 38, 2, height * 0.21, true)
+
+  const boxX = width * 0.115
+  const boxY = Math.max(height * 0.175, titleEndY + 12)
+  const boxW = width * 0.77
+  const boxH = height * 0.88 - boxY
+  const size = image ? imageSize(image) : { width: 0, height: 0 }
+  if (image && size.width > 0) {
+    const scale = Math.min(boxW / size.width, boxH / size.height)
+    const drawW = size.width * scale
+    const drawH = size.height * scale
+    const drawX = boxX + (boxW - drawW) / 2
+    const drawY = boxY + (boxH - drawH) / 2
+    context.fillStyle = '#e4d7c2'
+    context.fillRect(drawX - 8, drawY - 8, drawW + 16, drawH + 16)
+    context.drawImage(image, drawX, drawY, drawW, drawH)
+  } else {
+    context.fillStyle = MUTED
+    context.font = '28px "Cormorant Garamond", "Noto Serif TC", serif'
+    context.fillText('圖像無法載入', width / 2, height * 0.5)
+  }
+
+  writeFolio(context, String(workIndex * 2 + 1))
+  return toTexture(canvas, anisotropy)
+}
+
+export function rasterCollectionAnalysisTexture(
+  work: CollectionBookWorkData,
+  workIndex: number,
+  anisotropy: number,
+) {
+  const { canvas, context } = makeContext()
+  fillPaper(context)
+  const width = PAGE_W
+  const height = PAGE_H
+  const left = width * 0.11
+  const maxWidth = width * 0.78
+  const maxY = height * 0.885
+  let y = height * 0.1
+
+  context.fillStyle = MUTED
+  context.font = '24px "Cormorant Garamond", "Noto Serif TC", serif'
+  context.textAlign = 'center'
+  context.fillText(`PARAMETERS · ${String(workIndex + 1).padStart(2, '0')}`, width / 2, y)
+  y += 28
+
+  context.strokeStyle = 'rgba(58, 42, 34, 0.24)'
+  context.lineWidth = 1.2
+  context.beginPath()
+  context.moveTo(left, y)
+  context.lineTo(left + maxWidth, y)
+  context.stroke()
+  y += 42
+
+  const prompt = work.positivePrompt?.trim() ?? ''
+  const specs = pickCuratedSpecs(work)
+
+  if (!prompt && specs.length === 0) {
+    context.fillStyle = '#7a4a3a'
+    context.font = 'italic 34px "Cormorant Garamond", "Noto Serif TC", serif'
+    context.textAlign = 'center'
+    context.fillText('未解析到數據', width / 2, height * 0.48)
+    writeFolio(context, String(workIndex * 2 + 2))
+    return toTexture(canvas, anisotropy)
+  }
+
+  if (prompt) {
+    context.textAlign = 'left'
+    context.fillStyle = MUTED
+    context.font = '600 22px "Cormorant Garamond", "Noto Serif TC", serif'
+    context.fillText('POSITIVE PROMPT', left, y)
+    y += 36
+
+    context.fillStyle = BODY
+    context.font = '28px "Cormorant Garamond", "Noto Serif TC", serif'
+    const promptLines = layoutLines(context, prompt, maxWidth)
+    const maxPromptLines = specs.length > 0 ? 7 : 15
+    y = drawCappedLines(context, promptLines, left, y, 39, maxPromptLines, maxY, false)
+    y += 28
+  }
+
+  if (specs.length > 0 && y < maxY - 50) {
+    context.strokeStyle = 'rgba(58, 42, 34, 0.18)'
+    context.lineWidth = 1
+    context.beginPath()
+    context.moveTo(left, y - 8)
+    context.lineTo(left + maxWidth, y - 8)
+    context.stroke()
+    y += 26
+
+    context.textAlign = 'left'
+    context.fillStyle = MUTED
+    context.font = '600 22px "Cormorant Garamond", "Noto Serif TC", serif'
+    context.fillText('SPECIFICATIONS', left, y)
+    y += 40
+
+    for (const [key, value] of specs) {
+      if (y > maxY - 24) {
+        break
+      }
+      context.fillStyle = MUTED
+      context.font = '600 26px "Cormorant Garamond", "Noto Serif TC", serif'
+      const keyLabel = `${key}：`
+      const keyWidth = context.measureText(keyLabel).width
+      context.fillText(keyLabel, left, y)
+
+      context.fillStyle = INK
+      context.font = '27px "Cormorant Garamond", "Noto Serif TC", serif'
+      const firstLineMax = Math.max(140, maxWidth - keyWidth)
+      const firstPass = layoutLines(context, value, firstLineMax)
+      if (firstPass.length <= 1) {
+        context.fillText(firstPass[0] ?? value, left + keyWidth, y)
+        y += 42
+      } else {
+        context.fillText(firstPass[0] ?? '', left + keyWidth, y)
+        y += 36
+        const restText = value.slice((firstPass[0] ?? '').length).trimStart()
+        const restLines = layoutLines(context, restText, maxWidth - 20)
+        y = drawCappedLines(context, restLines, left + 20, y, 36, 3, maxY, false)
+        y += 10
+      }
+    }
+  }
+
+  writeFolio(context, String(workIndex * 2 + 2))
+  return toTexture(canvas, anisotropy)
+}
+
 async function readyImage(image: HTMLImageElement) {
   if (image.complete && image.naturalWidth > 0) {
     return

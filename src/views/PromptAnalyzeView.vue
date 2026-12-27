@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import markCrest from '@/assets/mark-crest.png'
+import ModelParamValue from '@/components/shared/ModelParamValue.vue'
+import { isModelParameterKey } from '@/lib/civitaiResolver'
 import {
   clearAnalyzeHistory,
   deleteAnalyzeHistory,
@@ -95,6 +97,13 @@ const parameterRows = computed(() => {
     key,
     value: typeof value === 'string' ? value : JSON.stringify(value),
   }))
+})
+const parameterMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const row of parameterRows.value) {
+    map[row.key] = row.value
+  }
+  return map
 })
 const isNovelAiResult = computed(() => /novelai/i.test(display.value?.result?.source ?? ''))
 
@@ -448,7 +457,15 @@ onUnmounted(() => {
             <ul class="params">
               <li v-for="row in parameterRows" :key="row.key">
                 <span>{{ row.key }}</span>
-                <button type="button" @click="copyText(row.value, `已複製 ${row.key}`)">{{ row.value }}</button>
+                <ModelParamValue
+                  v-if="isModelParameterKey(row.key)"
+                  :param-key="row.key"
+                  :raw-value="row.value"
+                  :all-params="parameterMap"
+                  align="left"
+                  @copy="(text, label) => copyText(text, label)"
+                />
+                <button v-else type="button" @click="copyText(row.value, `已複製 ${row.key}`)">{{ row.value }}</button>
               </li>
             </ul>
           </section>

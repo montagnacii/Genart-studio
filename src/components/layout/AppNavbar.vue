@@ -7,7 +7,7 @@ import AccountMenu from '../auth/AccountMenu.vue'
 
 const navGroups = [
   { label: '待審查', items: [{ label: 'About', to: '/about' }] },
-  { label: '作品區', items: [{ label: '提示詞庫', to: '/prompts' }, { label: '作品閱覽', to: '/works' }] },
+  { label: '作品區', items: [{ label: '提示詞庫', to: '/prompts' }] },
   { label: '圖片處理', items: [{ label: '我的圖庫', to: '/library' }, { label: '圖片解析', to: '/analyze' }] },
   { label: '展示', items: [{ label: '逐筆繪製', to: '/lab/stroke-paint' }, { label: '立體精裝', to: '/lab/hardcover-book' }] },
   { label: '工具', items: [{ label: '記事本', to: '/notes' }] },
@@ -45,6 +45,7 @@ function toggleDropdown(name: string) {
           <div class="nav-dropdown">
             <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" @click="closeMenu">{{ item.label }}</RouterLink>
             <RouterLink v-if="group.label === '圖片處理' && isAdmin" to="/admin#image-conversion" @click="closeMenu">圖片轉換</RouterLink>
+            <RouterLink v-if="group.label === '工具' && isAdmin" to="/admin/pixai" @click="closeMenu">PixAI 生圖</RouterLink>
             <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin" @click="closeMenu">後台管理</RouterLink>
           </div>
         </div>
@@ -313,6 +314,14 @@ function toggleDropdown(name: string) {
 @media (max-width: 719px) {
   .menu-toggle {
     display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .nav-group-trigger,
+  .nav-dropdown a,
+  .nav-login {
+    min-height: 44px;
   }
 
   .nav-links {

@@ -1,5 +1,14 @@
 import { computed, nextTick, readonly, ref } from 'vue'
-import { googleLoginRequest, loginRequest, meRequest, registerRequest, toAuthUser } from '../api/authApi'
+import {
+  googleLoginRequest,
+  loginRequest,
+  meRequest,
+  registerRequest,
+  toAuthUser,
+  updateProfileRequest,
+  uploadAvatarRequest,
+  type ProfileUpdateInput,
+} from '../api/authApi'
 import type { AuthUser } from '../auth/types'
 
 const TOKEN_KEY = 'genart.auth.token'
@@ -21,7 +30,13 @@ function readPair(store: Storage): { user: AuthUser; token: string } | null {
       return null
     }
     return {
-      user: { ...parsed, role: parsed.role === 'ADMIN' ? 'ADMIN' : 'USER' },
+      user: {
+        ...parsed,
+        avatarUrl: parsed.avatarUrl ?? null,
+        bio: parsed.bio ?? '',
+        externalLinks: Array.isArray(parsed.externalLinks) ? parsed.externalLinks : [],
+        role: parsed.role === 'ADMIN' ? 'ADMIN' : 'USER',
+      },
       token: storedToken,
     }
   } catch {
@@ -38,7 +53,6 @@ const storedSession = readStoredSession()
 const user = ref<AuthUser | null>(storedSession?.user ?? null)
 const token = ref<string | null>(storedSession?.token ?? null)
 const isLoginOpen = ref(false)
-const isAccountOpen = ref(false)
 let rememberSession = localStorage.getItem(REMEMBER_KEY) !== '0'
 let profileRefresh: Promise<void> | null = null
 let profileToken: string | null = null
@@ -104,7 +118,18 @@ async function refreshProfile(): Promise<void> {
     if (token.value !== currentToken) {
       return
     }
-    persistSession(toAuthUser(profile.userId, profile.username, profile.role), currentToken)
+    persistSession(
+      toAuthUser(
+        profile.userId,
+        profile.username,
+        profile.role,
+        profile.avatarUrl,
+        profile.email,
+        profile.bio,
+        profile.externalLinksJson,
+      ),
+      currentToken,
+    )
   } catch (error) {
     if (
       error instanceof Error
@@ -142,20 +167,21 @@ export function useAuth() {
     isLoginOpen.value = false
   }
 
-  function openAccount() {
-    if (user.value?.role !== 'ADMIN') {
-      return
-    }
-    isAccountOpen.value = true
-  }
-
-  function closeAccount() {
-    isAccountOpen.value = false
-  }
-
   async function login(username: string, password: string, remember = true): Promise<void> {
     const result = await loginRequest(username, password, remember)
-    persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
+    persistSession(
+      toAuthUser(
+        result.userId,
+        result.username,
+        result.role,
+        result.avatarUrl,
+        result.email,
+        result.bio,
+        result.externalLinksJson,
+      ),
+      result.token,
+      remember,
+    )
     if (remember) {
       localStorage.setItem(USERNAME_KEY, username)
       localStorage.setItem(PASSWORD_KEY, password)
@@ -173,19 +199,85 @@ export function useAuth() {
     challengeAnswer: number,
   ): Promise<void> {
     const result = await registerRequest(username, password, challengeToken, challengeAnswer)
-    persistSession(toAuthUser(result.userId, result.username, result.role), result.token)
+    persistSession(
+      toAuthUser(
+        result.userId,
+        result.username,
+        result.role,
+        result.avatarUrl,
+        result.email,
+        result.bio,
+        result.externalLinksJson,
+      ),
+      result.token,
+    )
     await reloadToApplySession()
   }
 
   async function loginWithGoogle(idToken: string, remember = true): Promise<void> {
     const result = await googleLoginRequest(idToken)
-    persistSession(toAuthUser(result.userId, result.username, result.role), result.token, remember)
+    persistSession(
+      toAuthUser(
+        result.userId,
+        result.username,
+        result.role,
+        result.avatarUrl,
+        result.email,
+        result.bio,
+        result.externalLinksJson,
+      ),
+      result.token,
+      remember,
+    )
     await reloadToApplySession()
+  }
+
+  async function updateProfile(input: ProfileUpdateInput): Promise<void> {
+    const currentToken = token.value
+    if (!currentToken) {
+      throw new Error('請先登入')
+    }
+    const profile = await updateProfileRequest(currentToken, input)
+    persistSession(
+      toAuthUser(
+        profile.userId,
+        profile.username,
+        profile.role,
+        profile.avatarUrl,
+        profile.email,
+        profile.bio,
+        profile.externalLinksJson,
+      ),
+      currentToken,
+    )
+  }
+
+  async function updateUsername(username: string): Promise<void> {
+    await updateProfile({ username })
+  }
+
+  async function uploadAvatar(file: File): Promise<void> {
+    const currentToken = token.value
+    if (!currentToken) {
+      throw new Error('請先登入')
+    }
+    const profile = await uploadAvatarRequest(currentToken, file)
+    persistSession(
+      toAuthUser(
+        profile.userId,
+        profile.username,
+        profile.role,
+        profile.avatarUrl,
+        profile.email,
+        profile.bio,
+        profile.externalLinksJson,
+      ),
+      currentToken,
+    )
   }
 
   async function logout() {
     clearSession()
-    isAccountOpen.value = false
     await reloadToApplySession()
   }
 
@@ -195,14 +287,14 @@ export function useAuth() {
     isLoggedIn,
     isAdmin,
     isLoginOpen,
-    isAccountOpen,
     openLogin,
     closeLogin,
-    openAccount,
-    closeAccount,
     login,
     register,
     loginWithGoogle,
+    updateProfile,
+    updateUsername,
+    uploadAvatar,
     logout,
   }
 }

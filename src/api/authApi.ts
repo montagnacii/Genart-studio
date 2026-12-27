@@ -1,16 +1,30 @@
-import type { AuthUser, UserRole } from '../auth/types'
+import type { AuthUser, ExternalLink, UserRole } from '../auth/types'
 
 type AuthPayload = {
   token: string
   userId: string
   username: string
   role?: string
+  avatarUrl?: string | null
+  email?: string | null
+  bio?: string | null
+  externalLinksJson?: string | null
 }
 
 type MePayload = {
   userId: string
   username: string
   role?: string
+  avatarUrl?: string | null
+  email?: string | null
+  bio?: string | null
+  externalLinksJson?: string | null
+}
+
+export type ProfileUpdateInput = {
+  username?: string
+  bio?: string
+  externalLinks?: ExternalLink[]
 }
 
 type ApiResponse<T> = {
@@ -162,14 +176,128 @@ export async function meRequest(token: string): Promise<MePayload> {
   return payload.data
 }
 
-export function toAuthUser(userId: string, username: string, role?: string): AuthUser {
+export async function updateProfileRequest(
+  token: string,
+  input: ProfileUpdateInput,
+): Promise<MePayload> {
+  const payloadBody: Record<string, string> = {}
+  if (input.username !== undefined) {
+    payloadBody.username = input.username
+  }
+  if (input.bio !== undefined) {
+    payloadBody.bio = input.bio
+  }
+  if (input.externalLinks !== undefined) {
+    const cleaned = input.externalLinks
+      .map((link) => ({ label: link.label.trim(), url: link.url.trim() }))
+      .filter((link) => link.url.length > 0)
+    payloadBody.externalLinksJson = cleaned.length > 0 ? JSON.stringify(cleaned) : ''
+  }
+
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/auth/profile'), {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payloadBody),
+    })
+  } catch {
+    throw new Error('連不到登入服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+
+  let payload: ApiResponse<MePayload> | null = null
+  try {
+    payload = (await response.json()) as ApiResponse<MePayload>
+  } catch {
+    payload = null
+  }
+
+  if (response.status === 401) {
+    throw new Error('未登入或 token 無效')
+  }
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(payload?.message || `更新個人資料失敗（${response.status}）`)
+  }
+  return payload.data
+}
+
+export async function uploadAvatarRequest(token: string, file: File): Promise<MePayload> {
+  const body = new FormData()
+  body.append('file', file)
+
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/auth/avatar'), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body,
+    })
+  } catch {
+    throw new Error('連不到登入服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+
+  let payload: ApiResponse<MePayload> | null = null
+  try {
+    payload = (await response.json()) as ApiResponse<MePayload>
+  } catch {
+    payload = null
+  }
+
+  if (response.status === 401) {
+    throw new Error('未登入或 token 無效')
+  }
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(payload?.message || `頭貼上傳失敗（${response.status}）`)
+  }
+  return payload.data
+}
+
+function parseExternalLinks(raw: string | null | undefined): ExternalLink[] {
+  if (!raw || !raw.trim()) {
+    return []
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+    return parsed
+      .filter((item): item is { label?: unknown; url?: unknown } => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        label: typeof item.label === 'string' ? item.label.trim() : '',
+        url: typeof item.url === 'string' ? item.url.trim() : '',
+      }))
+      .filter((item) => item.url.length > 0)
+  } catch {
+    return []
+  }
+}
+
+export function toAuthUser(
+  userId: string,
+  username: string,
+  role?: string,
+  avatarUrl?: string | null,
+  email?: string | null,
+  bio?: string | null,
+  externalLinksJson?: string | null,
+): AuthUser {
   const name = username.trim()
+  const cleanEmail = email?.trim() || ''
+  const cleanAvatar = avatarUrl?.trim() || null
+  const cleanBio = bio?.trim() || ''
   return {
     id: userId,
     name,
-    email: name,
+    email: cleanEmail,
+    avatarUrl: cleanAvatar,
+    bio: cleanBio,
+    externalLinks: parseExternalLinks(externalLinksJson),
     initials: name.slice(0, 1).toUpperCase() || '?',
-    label: '已登入',
+    label: cleanEmail && cleanEmail !== name ? cleanEmail : '已登入',
     role: normalizeRole(role),
   }
 }

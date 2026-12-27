@@ -31,7 +31,7 @@ const progress = ref(0)
 const titleAway = ref(false)
 const away = ref(false)
 const items: DeskItem[] = [
-  { id: 'portfolio', label: '作品集', title: '作品集', description: '翻開收錄在 Genart Studio 的生成藝術作品。', action: '瀏覽作品', to: '/works' },
+  { id: 'portfolio', label: '作品集', title: '作品集', description: '翻開收錄在 Genart Studio 的生成藝術作品。', action: '瀏覽作品', to: '/profile' },
   { id: 'sketchbook', label: '草稿本', title: '草稿本', description: '看看創作過程，或從逐筆繪製開始自己的練習。', action: '進入逐筆繪製', to: '/lab/stroke-paint' },
   { id: 'letter', label: '手寫信', title: '關於這座工作室', description: '這裡收藏作品、創作筆記，以及一些正在進行的實驗。', action: '認識工作室', to: '/about' },
   { id: 'ink', label: '墨水瓶', title: '圖片解析', description: '從一張圖片裡，讀出它使用的生成提示詞。', action: '開始解析', to: '/analyze' },

@@ -39,9 +39,14 @@ const router = createRouter({
       component: () => import('../views/LibraryView.vue'),
     },
     {
-      path: '/works',
-      name: 'works',
-      component: () => import('../views/WorksView.vue'),
+      path: '/profile',
+      name: 'profile',
+      component: () => import('../views/ProfileView.vue'),
+    },
+    {
+      path: '/artwork/:id',
+      name: 'artwork-detail',
+      component: () => import('../views/ArtworkDetailView.vue'),
     },
     {
       path: '/analyze',
@@ -78,6 +83,12 @@ const router = createRouter({
       name: 'admin',
       meta: { requiresAdmin: true },
       component: () => import('../views/AdminView.vue'),
+    },
+    {
+      path: '/admin/pixai',
+      name: 'admin-pixai',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/PixaiStudioView.vue'),
     },
 
     {
