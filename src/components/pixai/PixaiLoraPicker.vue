@@ -5,6 +5,7 @@ import {
   importPixaiFavoriteLoras,
   listPixaiFavoriteLoras,
   searchPixaiLoraMarket,
+  updatePixaiFavoriteLora,
   type PixaiFavoriteLora,
   type PixaiMarketItem,
 } from '@/api/pixaiApi'
@@ -56,6 +57,7 @@ const broken = ref<Record<string, boolean>>({})
 
 const selectedIds = computed(() => new Set(props.selected.map((item) => item.versionId)))
 const favoriteIds = computed(() => new Set(favorites.value.map((item) => item.modelVersionId)))
+const agentEnabledCount = computed(() => favorites.value.filter((item) => item.agentEnabled).length)
 
 watch(
   () => props.modelVersionId,
@@ -114,7 +116,7 @@ function toPicked(item: PixaiMarketItem): PickedLora {
     previewUrl: item.previewUrl,
     loraBaseModelType: item.loraBaseModelType,
     loraBaseModelTypes: item.loraBaseModelTypes,
-    weight: 0.8,
+    weight: 0.7,
   }
 }
 
@@ -193,11 +195,40 @@ function removeLora(versionId: string) {
 }
 
 function setWeight(versionId: string, raw: number) {
-  const weight = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.8
+  const weight = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.7
   emit(
     'update:selected',
     props.selected.map((item) => (item.versionId === versionId ? { ...item, weight } : item)),
   )
+}
+
+function previewFavoriteWeight(versionId: string, raw: number) {
+  const weight = Number.isFinite(raw) ? Math.min(1, Math.max(0, Math.round(raw * 100) / 100)) : 0.7
+  favorites.value = favorites.value.map((item) =>
+    item.modelVersionId === versionId ? { ...item, defaultWeight: weight } : item,
+  )
+}
+
+async function saveFavoritePatch(
+  versionId: string,
+  patch: { defaultWeight?: number; agentEnabled?: boolean },
+) {
+  if (!props.token || favoriteBusy.value[versionId]) {
+    return
+  }
+  favoriteBusy.value = { ...favoriteBusy.value, [versionId]: true }
+  favoriteError.value = ''
+  try {
+    const updated = await updatePixaiFavoriteLora(props.token, versionId, patch)
+    favorites.value = favorites.value.map((item) =>
+      item.modelVersionId === versionId ? updated : item,
+    )
+  } catch (caught) {
+    favoriteError.value = caught instanceof Error ? caught.message : '無法更新 LoRA 設定'
+    await loadFavorites()
+  } finally {
+    favoriteBusy.value = { ...favoriteBusy.value, [versionId]: false }
+  }
 }
 
 function appendTriggers(item: { triggerWords: string | null }) {
@@ -366,19 +397,26 @@ async function importFavorites() {
       <p v-if="importNotice" class="hint">{{ importNotice }}</p>
       <p v-if="loadingFavorites" class="hint">正在載入收藏…</p>
       <p v-else-if="!favorites.length" class="hint">還沒有收藏。可從市集按「收藏」，或在上方貼上網址匯入。</p>
-      <ul v-if="favorites.length" class="lora-grid">
+      <p v-else class="hint">
+        已啟用為每日主題（Muse）固定 LoRA：{{ agentEnabledCount }} 個（每組固定生成 4 張，預設權重 0.70）
+      </p>
+      <ul v-if="favorites.length" class="fav-list">
         <li v-for="item in favorites" :key="item.modelVersionId">
           <article
-            class="lora-card"
-            :class="{ on: selectedIds.has(item.modelVersionId), blocked: !compatible(item) }"
+            class="fav-row"
+            :class="{
+              on: selectedIds.has(item.modelVersionId),
+              'agent-on': item.agentEnabled,
+              blocked: !compatible(item),
+            }"
           >
             <button
-              class="lora-pick"
+              class="fav-row-main"
               type="button"
               :disabled="!compatible(item) || selectedIds.has(item.modelVersionId) || selected.length >= maxLoras"
               @click="addFavorite(item)"
             >
-              <span class="thumb">
+              <span class="fav-thumb">
                 <img
                   v-if="previewSrc({ thumbnailUrl: item.thumbnailUrl, versionId: item.modelVersionId })"
                   :src="previewSrc({ thumbnailUrl: item.thumbnailUrl, versionId: item.modelVersionId })"
@@ -387,30 +425,66 @@ async function importFavorites() {
                   referrerpolicy="no-referrer"
                   @error="markBroken(item.modelVersionId)"
                 >
-                <span v-else class="thumb-fallback">無預覽</span>
+                <span v-else class="thumb-fallback">無圖</span>
               </span>
-              <strong>{{ item.title }}</strong>
-              <small>{{ item.loraBaseModelType || '未知基底' }}</small>
-              <small v-if="item.note">{{ item.note }}</small>
-              <small v-if="!compatible(item)" class="warn">與目前模型不相容</small>
-              <small v-else-if="selectedIds.has(item.modelVersionId)">已加入</small>
+              <span class="fav-meta">
+                <span class="fav-title-line">
+                  <strong>{{ item.title }}</strong>
+                  <span v-if="item.agentEnabled" class="agent-pill">每日主題 ON</span>
+                  <span v-else-if="selectedIds.has(item.modelVersionId)" class="picked-pill">已加入</span>
+                </span>
+                <small>{{ item.loraBaseModelType || '未知基底' }}<template v-if="item.note"> · {{ item.note }}</template></small>
+                <small v-if="!compatible(item)" class="warn">與目前模型不相容</small>
+              </span>
             </button>
-            <div class="fav-actions">
+
+            <div class="fav-row-controls">
+              <label class="fav-weight-inline" :class="{ active: item.agentEnabled }">
+                <span class="fav-weight-num">{{ item.defaultWeight.toFixed(2) }}</span>
+                <input
+                  :value="item.defaultWeight"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  :aria-label="`${item.title} 預設權重`"
+                  :disabled="favoriteBusy[item.modelVersionId]"
+                  @input="previewFavoriteWeight(item.modelVersionId, Number(($event.target as HTMLInputElement).value))"
+                  @change="saveFavoritePatch(item.modelVersionId, { defaultWeight: Number(($event.target as HTMLInputElement).value) })"
+                >
+              </label>
+
+              <button
+                class="agent-switch-inline"
+                :class="{ active: item.agentEnabled }"
+                type="button"
+                role="switch"
+                :aria-checked="item.agentEnabled"
+                :title="item.agentEnabled ? '停用每日主題套用' : '套用至每日主題（Muse）'"
+                :disabled="favoriteBusy[item.modelVersionId]"
+                @click="saveFavoritePatch(item.modelVersionId, { agentEnabled: !item.agentEnabled })"
+              >
+                <span class="agent-switch-track" aria-hidden="true">
+                  <span class="agent-switch-thumb" />
+                </span>
+                <span>{{ item.agentEnabled ? '每日主題' : '未啟用' }}</span>
+              </button>
+
               <button
                 v-if="item.triggerWords"
-                class="button button-secondary"
+                class="fav-sub-btn"
                 type="button"
                 @click="appendTriggers(item)"
               >
-                Trigger Words
+                Trigger
               </button>
               <button
-                class="button button-secondary fav-toggle"
+                class="fav-sub-btn fav-remove"
                 type="button"
                 :disabled="favoriteBusy[item.modelVersionId]"
                 @click="toggleFavorite(item.modelVersionId)"
               >
-                已收藏
+                移除
               </button>
             </div>
           </article>
@@ -490,23 +564,27 @@ async function importFavorites() {
 }
 
 .lora-tab {
-  border: 1px solid var(--color-border);
-  background: #171717;
+  border: 0;
+  border-radius: 6px;
+  background: #1c1c21;
   color: var(--color-text-muted);
-  padding: 0.45rem 0.8rem;
+  padding: 0.38rem 0.72rem;
+  font-size: 0.8rem;
   cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
 }
 
 .lora-tab.on {
-  border-color: var(--color-accent);
-  color: var(--color-heading);
+  background: rgba(212, 175, 55, 0.16);
+  color: var(--color-accent);
+  font-weight: 600;
 }
 
 .lora-search,
 .lora-import {
   display: grid;
-  gap: 0.6rem;
-  margin: 0.7rem 0;
+  gap: 0.45rem;
+  margin: 0.5rem 0;
 }
 
 .lora-search {
@@ -516,10 +594,12 @@ async function importFavorites() {
 .lora-search input,
 .lora-import textarea {
   width: 100%;
-  padding: 0.65rem 0.7rem;
-  border: 1px solid var(--color-border);
-  background: #171717;
+  padding: 0.48rem 0.6rem;
+  border: 0;
+  border-radius: 7px;
+  background: #1c1c21;
   color: var(--color-text);
+  font-size: 0.82rem;
 }
 
 .lora-import label {
@@ -538,11 +618,12 @@ async function importFavorites() {
 
 .lora-card {
   display: grid;
-  gap: 0.4rem;
+  gap: 0.35rem;
   width: 100%;
-  padding: 0.45rem;
-  border: 1px solid var(--color-border);
-  background: #141414;
+  padding: 0.4rem;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: #1c1c21;
   color: inherit;
 }
 
@@ -575,10 +656,247 @@ async function importFavorites() {
   cursor: not-allowed;
 }
 
-.fav-actions {
+.fav-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.7rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fav-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.6rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: #1c1c21;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.fav-row.on {
+  background: #23232a;
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.fav-row.agent-on {
+  box-shadow: inset 3px 0 0 #22c55e;
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.14) 0%, #1c1c21 55%);
+}
+
+.fav-row.blocked .fav-row-main,
+.fav-row-main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fav-row-main {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 13rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fav-thumb {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #0d0d0d;
+}
+
+.fav-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fav-meta {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.fav-title-line {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.fav-title-line strong {
+  color: var(--color-heading);
+  font-size: 0.88rem;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fav-meta small {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-pill,
+.picked-pill {
+  flex: 0 0 auto;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.agent-pill {
+  background: rgba(22, 163, 74, 0.9);
+  color: #f0fdf4;
+}
+
+.picked-pill {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--color-heading);
+}
+
+.fav-row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 0 1 auto;
+}
+
+.fav-weight-inline {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--color-text-muted);
+  font-size: 0.76rem;
+}
+
+.fav-weight-inline.active {
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.fav-weight-num {
+  min-width: 2.1rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.fav-weight-inline.active .fav-weight-num {
+  color: #86efac;
+}
+
+.fav-weight-inline input[type='range'] {
+  width: 5.5rem;
+  accent-color: #22c55e;
+}
+
+.agent-switch-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.55rem 0.28rem 0.35rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1b1b1b;
+  color: var(--color-text-muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.agent-switch-inline:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.3);
+  color: var(--color-text);
+}
+
+.agent-switch-inline.active {
+  border-color: rgba(34, 197, 94, 0.75);
+  background: rgba(34, 197, 94, 0.18);
+  color: #dcfce7;
+  font-weight: 600;
+}
+
+.agent-switch-inline:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.agent-switch-track {
+  position: relative;
+  flex: 0 0 1.9rem;
+  width: 1.9rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  transition: background-color 140ms ease;
+}
+
+.agent-switch-inline.active .agent-switch-track {
+  background: #22c55e;
+}
+
+.agent-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.05rem - 4px);
+  height: calc(1.05rem - 4px);
+  border-radius: 999px;
+  background: #e5e5e5;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.agent-switch-inline.active .agent-switch-thumb {
+  transform: translateX(0.85rem);
+  background: #ffffff;
+}
+
+.fav-sub-btn {
+  padding: 0.3rem 0.55rem;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.fav-sub-btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: var(--color-heading);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.fav-sub-btn.fav-remove:hover:not(:disabled) {
+  border-color: rgba(255, 155, 142, 0.55);
+  color: #ff9b8e;
 }
 
 .fav-toggle {
@@ -586,6 +904,7 @@ async function importFavorites() {
 }
 
 .thumb {
+  position: relative;
   display: grid;
   place-items: center;
   overflow: hidden;

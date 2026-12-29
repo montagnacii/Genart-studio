@@ -138,16 +138,22 @@ export function preferredRangeName(ranges: PixaiSizeRange[], savedSize: string) 
   if (savedSize && names.includes(savedSize)) {
     return savedSize
   }
+  if (names.includes('XL')) {
+    return 'XL'
+  }
+  if ((savedSize === '1.5k' || savedSize === 'L') && names.includes('L')) {
+    return 'L'
+  }
   if ((savedSize === '1k' || savedSize === 'M') && names.includes('M')) {
     return 'M'
   }
-  if ((savedSize === '1.5k' || savedSize === 'L') && names.includes('L')) {
+  if (names.includes('L')) {
     return 'L'
   }
   if (names.includes('M')) {
     return 'M'
   }
-  return names[0] ?? (savedSize === '1.5k' ? '1.5k' : '1k')
+  return names[0] ?? '1.5k'
 }
 
 export function ratioChoices(ranges: PixaiSizeRange[], size: string, fallbackRatios: string[]) {

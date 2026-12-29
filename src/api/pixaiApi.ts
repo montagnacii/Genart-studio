@@ -94,6 +94,7 @@ export type PixaiFavoriteLora = {
   loraBaseModelType: string | null
   triggerWords: string | null
   defaultWeight: number
+  agentEnabled: boolean
   note: string | null
   createdAt: string | null
 }
@@ -141,6 +142,25 @@ export type PixaiSizeRange = {
 
 export type PixaiSizeConfig = {
   ranges: PixaiSizeRange[]
+}
+
+export type PixaiHistoryImage = {
+  artworkId: number
+  thumbnailUrl: string | null
+  originalFileUrl: string
+  width: number | null
+  height: number | null
+  published: boolean
+}
+
+export type PixaiHistoryBatch = {
+  taskId: string
+  prompt: string | null
+  negativePrompt: string | null
+  seed: string | null
+  paidQuota: number | null
+  createdAt: string | null
+  images: PixaiHistoryImage[]
 }
 
 function javaApiUrl(path: string): string {
@@ -328,7 +348,8 @@ function readFavoriteLora(value: unknown): PixaiFavoriteLora | null {
     thumbnailUrl: typeof item.thumbnailUrl === 'string' && item.thumbnailUrl ? item.thumbnailUrl : null,
     loraBaseModelType: typeof item.loraBaseModelType === 'string' ? item.loraBaseModelType : null,
     triggerWords: typeof item.triggerWords === 'string' && item.triggerWords.trim() ? item.triggerWords : null,
-    defaultWeight: Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0.8,
+    defaultWeight: Number.isFinite(weight) ? Math.min(1, Math.max(0, weight)) : 0.7,
+    agentEnabled: Boolean(item.agentEnabled),
     note: typeof item.note === 'string' && item.note.trim() ? item.note : null,
     createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
   }
@@ -388,6 +409,32 @@ export async function importPixaiFavoriteLoras(
       : [],
     failed,
   }
+}
+
+export async function updatePixaiFavoriteLora(
+  token: string,
+  modelVersionId: string,
+  patch: { defaultWeight?: number; agentEnabled?: boolean },
+): Promise<PixaiFavoriteLora> {
+  let response: Response
+  try {
+    response = await fetch(
+      javaApiUrl(`/api/admin/pixai/favorite-loras/${encodeURIComponent(modelVersionId)}`),
+      {
+        method: 'PATCH',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(patch),
+      },
+    )
+  } catch {
+    throw new Error('連不到生圖服務。雲端後端可能正在喚醒，請稍候再試。')
+  }
+  const payload = await readPayload<unknown>(response)
+  const parsed = payload?.data ? readFavoriteLora(payload.data) : null
+  if (!response.ok || !payload?.success || !parsed) {
+    throw new Error(failMessage(response, payload, '無法更新收藏 LoRA 設定'))
+  }
+  return parsed
 }
 
 export async function deletePixaiFavoriteLora(token: string, modelVersionId: string): Promise<void> {
@@ -509,6 +556,55 @@ export async function fetchPixaiImage(token: string, taskId: string, index: numb
     throw new Error(failMessage(response, payload, '無法下載圖片'))
   }
   return await response.blob()
+}
+
+export async function savePixaiTaskToHistory(
+  token: string,
+  taskId: string,
+  body: {
+    prompt?: string
+    negativePrompt?: string
+    modelVersionId?: string
+    seed?: string | null
+    paidQuota?: number | null
+  },
+): Promise<PixaiHistoryBatch> {
+  const response = await fetch(javaApiUrl(`/api/admin/pixai/tasks/${encodeURIComponent(taskId)}/save`), {
+    method: 'POST',
+    headers: authHeaders(token, true),
+    body: JSON.stringify(body),
+  })
+  const payload = await readPayload<PixaiHistoryBatch>(response)
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(failMessage(response, payload, '自動保存生圖紀錄失敗'))
+  }
+  return payload.data
+}
+
+export async function listPixaiHistory(token: string, limit = 25): Promise<PixaiHistoryBatch[]> {
+  const response = await fetch(javaApiUrl(`/api/admin/pixai/history?limit=${limit}`), {
+    headers: authHeaders(token),
+  })
+  const payload = await readPayload<{ items?: PixaiHistoryBatch[] }>(response)
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(failMessage(response, payload, '無法載入歷史紀錄'))
+  }
+  return Array.isArray(payload.data.items) ? payload.data.items : []
+}
+
+export async function publishPixaiHistoryArtwork(
+  token: string,
+  artworkId: number,
+): Promise<PixaiHistoryImage> {
+  const response = await fetch(javaApiUrl(`/api/admin/pixai/history/${artworkId}/publish`), {
+    method: 'POST',
+    headers: authHeaders(token),
+  })
+  const payload = await readPayload<PixaiHistoryImage>(response)
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(failMessage(response, payload, '存入畫廊失敗'))
+  }
+  return payload.data
 }
 
 export async function blobToPng(blob: Blob): Promise<Blob> {

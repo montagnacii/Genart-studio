@@ -42,7 +42,6 @@ const emit = defineEmits<{
 
 const group = ref<RatioGroupKey>('portrait')
 const moreOpen = ref(false)
-const showGrid = ref(true)
 const customMsg = ref('')
 const viewportWidth = ref(typeof window === 'undefined' ? 1024 : window.innerWidth)
 const widthDraft = ref(String(props.customWidth))
@@ -303,20 +302,6 @@ onUnmounted(() => {
 
 <template>
   <section class="ratio-stage" :class="{ compact: props.compact }" aria-label="畫面比例與解析度">
-    <div class="stage">
-      <div class="frame" :style="{ width: `${frame.width}px`, height: `${frame.height}px` }">
-        <svg viewBox="0 0 100 140" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-          <path d="M8 140 V55 Q8 8 50 8 Q92 8 92 55 V140" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="2" />
-          <circle cx="50" cy="42" r="13" fill="#3d2f2a" />
-          <path d="M50 55 C36 58 30 78 28 140 L72 140 C70 78 64 58 50 55Z" fill="#3d2f2a" opacity=".88" />
-          <path d="M37 40 Q50 22 63 40 L60 72 Q50 60 40 72Z" fill="#d9d9d9" />
-        </svg>
-        <div v-if="showGrid" class="grid" />
-        <div class="tag">{{ stageTag }}</div>
-        <div class="crop">{{ cropHint }}</div>
-      </div>
-    </div>
-
     <div class="lbl">
       長寬比
       <span>目前輸出 {{ outputLabel }}</span>
@@ -390,15 +375,6 @@ onUnmounted(() => {
     </div>
 
     <div class="pills">
-      <button
-        class="pill"
-        type="button"
-        :class="{ on: showGrid }"
-        :aria-pressed="showGrid"
-        @click="showGrid = !showGrid"
-      >
-        ▦ 三分線
-      </button>
       <button
         class="pill"
         type="button"
@@ -482,7 +458,15 @@ onUnmounted(() => {
 
 <style scoped>
 .ratio-stage {
-  margin: 0 0 1rem;
+  margin: 0;
+}
+
+.ratio-stage.compact .lbl {
+  margin-top: 6px;
+}
+
+.ratio-stage.compact .lbl:first-child {
+  margin-top: 0;
 }
 
 .stage {
@@ -803,6 +787,13 @@ onUnmounted(() => {
 
   .ratio-track {
     flex-wrap: nowrap;
+  }
+}
+
+@media (max-width: 1100px) {
+  .stage,
+  .ratio-stage.compact .stage {
+    display: none;
   }
 }
 
