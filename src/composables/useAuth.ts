@@ -10,6 +10,12 @@ import {
   type ProfileUpdateInput,
 } from '../api/authApi'
 import type { AuthUser } from '../auth/types'
+import {
+  clearNativeSession,
+  isNativeApp,
+  readNativeSession,
+  writeNativeSession,
+} from '../auth/nativeSessionStorage'
 
 const TOKEN_KEY = 'genart.auth.token'
 const USER_KEY = 'genart.auth.user'
@@ -17,31 +23,35 @@ const REMEMBER_KEY = 'genart.auth.remember'
 const USERNAME_KEY = 'genart.auth.username'
 const PASSWORD_KEY = 'genart.auth.password'
 
-function readPair(store: Storage): { user: AuthUser; token: string } | null {
-  const raw = store.getItem(USER_KEY)
-  const storedToken = store.getItem(TOKEN_KEY)
-  if (!raw || !storedToken) {
-    return null
-  }
-
+function parseStoredUser(raw: string): AuthUser | null {
   try {
     const parsed = JSON.parse(raw) as AuthUser
     if (!parsed?.id || !parsed?.name) {
       return null
     }
     return {
-      user: {
-        ...parsed,
-        avatarUrl: parsed.avatarUrl ?? null,
-        bio: parsed.bio ?? '',
-        externalLinks: Array.isArray(parsed.externalLinks) ? parsed.externalLinks : [],
-        role: parsed.role === 'ADMIN' ? 'ADMIN' : 'USER',
-      },
-      token: storedToken,
+      ...parsed,
+      avatarUrl: parsed.avatarUrl ?? null,
+      bio: parsed.bio ?? '',
+      externalLinks: Array.isArray(parsed.externalLinks) ? parsed.externalLinks : [],
+      role: parsed.role === 'ADMIN' ? 'ADMIN' : 'USER',
     }
   } catch {
     return null
   }
+}
+
+function readPair(store: Storage): { user: AuthUser; token: string } | null {
+  const raw = store.getItem(USER_KEY)
+  const storedToken = store.getItem(TOKEN_KEY)
+  if (!raw || !storedToken) {
+    return null
+  }
+  const parsed = parseStoredUser(raw)
+  if (!parsed) {
+    return null
+  }
+  return { user: parsed, token: storedToken }
 }
 
 function readStoredSession(): { user: AuthUser; token: string } | null {
@@ -56,6 +66,11 @@ const isLoginOpen = ref(false)
 let rememberSession = localStorage.getItem(REMEMBER_KEY) !== '0'
 let profileRefresh: Promise<void> | null = null
 let profileToken: string | null = null
+let pendingNativeSync: Promise<void> = Promise.resolve()
+
+function queueNativeSync(task: () => Promise<void>) {
+  pendingNativeSync = pendingNativeSync.then(task, task)
+}
 
 function persistSession(nextUser: AuthUser, nextToken: string, remember = rememberSession) {
   rememberSession = remember
@@ -64,10 +79,16 @@ function persistSession(nextUser: AuthUser, nextToken: string, remember = rememb
   const drop = remember ? sessionStorage : localStorage
   drop.removeItem(USER_KEY)
   drop.removeItem(TOKEN_KEY)
+  const serializedUser = JSON.stringify(nextUser)
   user.value = nextUser
   token.value = nextToken
-  keep.setItem(USER_KEY, JSON.stringify(nextUser))
+  keep.setItem(USER_KEY, serializedUser)
   keep.setItem(TOKEN_KEY, nextToken)
+  if (isNativeApp()) {
+    queueNativeSync(() =>
+      remember ? writeNativeSession(nextToken, serializedUser) : clearNativeSession(),
+    )
+  }
   if (profileToken !== nextToken) {
     profileRefresh = null
     profileToken = null
@@ -81,12 +102,45 @@ function clearSession() {
   localStorage.removeItem(TOKEN_KEY)
   sessionStorage.removeItem(USER_KEY)
   sessionStorage.removeItem(TOKEN_KEY)
+  if (isNativeApp()) {
+    queueNativeSync(() => clearNativeSession())
+  }
   profileRefresh = null
   profileToken = null
 }
 
+export async function hydrateAuthSession(): Promise<void> {
+  if (!isNativeApp()) {
+    return
+  }
+  const nativeSession = await readNativeSession()
+  if (!user.value || !token.value) {
+    if (!nativeSession) {
+      return
+    }
+    const parsedUser = parseStoredUser(nativeSession.userRaw)
+    if (!parsedUser) {
+      await clearNativeSession()
+      return
+    }
+    rememberSession = true
+    localStorage.setItem(REMEMBER_KEY, '1')
+    localStorage.setItem(USER_KEY, nativeSession.userRaw)
+    localStorage.setItem(TOKEN_KEY, nativeSession.token)
+    user.value = parsedUser
+    token.value = nativeSession.token
+    profileRefresh = null
+    profileToken = null
+    return
+  }
+  if (!nativeSession && rememberSession) {
+    await writeNativeSession(token.value, JSON.stringify(user.value))
+  }
+}
+
 async function reloadToApplySession() {
   isLoginOpen.value = false
+  await pendingNativeSync
   await nextTick()
   await new Promise<void>((resolve) => {
     window.requestAnimationFrame(() => resolve())

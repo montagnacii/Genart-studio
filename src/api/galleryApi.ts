@@ -2,7 +2,7 @@ export type GalleryItemType = 'AIGC'
 
 export type GallerySource = 'ALL' | 'MY_AIGC' | 'PUBLIC_EXPLORE'
 
-export type ArtworkReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+export type ArtworkReviewStatus = 'PENDING' | 'APPROVED' | 'RERUN' | 'REJECTED'
 
 export type GalleryItem = {
   id: number

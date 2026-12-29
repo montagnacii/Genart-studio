@@ -3,11 +3,18 @@ import './assets/main.css'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
+import { hydrateAuthSession } from './composables/useAuth'
 import { installNovelAiPromptConverter } from './lib/novelaiPromptConvert'
 
-const app = createApp(App)
+async function bootstrap() {
+  await hydrateAuthSession()
 
-app.use(router)
+  const app = createApp(App)
 
-app.mount('#app')
-installNovelAiPromptConverter()
+  app.use(router)
+
+  app.mount('#app')
+  installNovelAiPromptConverter()
+}
+
+void bootstrap()

@@ -4,6 +4,7 @@ import { RouterView, useRoute } from 'vue-router'
 import LoginModal from './components/auth/LoginModal.vue'
 import AppFooter from './components/layout/AppFooter.vue'
 import AppNavbar from './components/layout/AppNavbar.vue'
+import MobileBottomTabBar from './components/mobile/MobileBottomTabBar.vue'
 
 const route = useRoute()
 const routeName = computed(() => (typeof route.name === 'string' ? route.name : ''))
@@ -17,6 +18,9 @@ const isPromptBench = computed(() => {
 })
 const isBookshelf = computed(() => routeName.value === 'bookshelf-test' || (!routeName.value && route.path === '/bookshelf-test'))
 const isDesk = computed(() => routeName.value === 'desk' || (!routeName.value && route.path === '/desk'))
+const isMobilePage = computed(
+  () => routeName.value === 'mobile-review' || routeName.value === 'mobile-todos' || route.path.startsWith('/mobile/'),
+)
 const showAppChrome = computed(() => {
   if (!routeName.value) {
     return false
@@ -36,7 +40,8 @@ watchEffect(() => {
     <main class="app-main">
       <RouterView />
     </main>
-    <AppFooter v-if="showAppChrome && !isHardcoverLab" />
+    <AppFooter v-if="showAppChrome && !isHardcoverLab && !isMobilePage" />
+    <MobileBottomTabBar />
     <LoginModal />
   </div>
 </template>

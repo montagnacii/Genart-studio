@@ -580,7 +580,7 @@ function phrasesFor(kind: DrawerKind) {
       ...pickedCharacters.value.map((character) => ({
         key: `character:${character.tag}`,
         label: character.name,
-        thumb: character.thumbnailUrl,
+        thumb: characterDisplaySrc(character) || character.thumbnailUrl,
         count: 1,
         weight: character.weight,
         muted: character.muted ?? false,
@@ -733,7 +733,7 @@ const materialChips = computed(() => {
     ...favoriteCharacters.value.map((character) => ({
       id: `fav-character:${character.tag}`,
       name: character.name,
-      thumb: character.thumbnailUrl,
+      thumb: characterDisplaySrc(character) || character.thumbnailUrl,
       joined: characterJoined(character.tag),
     })),
     ...favoriteLenses.value.map((tag) => ({
@@ -882,6 +882,7 @@ onMounted(() => {
   railOpen.value = !wasNarrow
   window.addEventListener('resize', syncNarrowScreen)
   void loadArtistAltPreviews()
+  void loadCharacterAltPreviews()
   void reload().finally(() => {
     void loadLibrary()
   })
@@ -1904,7 +1905,7 @@ function chooseCharacter(character: PromptCharacter, event?: Event) {
     tag: character.tag,
     name: character.name,
     weight: 1,
-    thumbnailUrl: character.thumbnailUrl,
+    thumbnailUrl: characterDisplaySrc(character) || character.thumbnailUrl,
   }]
   drawerKind.value = 'all'
   flyToPrompt(event)
@@ -1912,7 +1913,7 @@ function chooseCharacter(character: PromptCharacter, event?: Event) {
     id: `character:${character.tag}`,
     name: character.name,
     tags: [character.tag.replaceAll('_', ' ')],
-    thumb: character.thumbnailUrl,
+    thumb: characterDisplaySrc(character) || character.thumbnailUrl,
     kind: 'characters',
   })
 }
@@ -1947,8 +1948,12 @@ const copiedKey = ref('')
 const previewCharacter = ref<PromptCharacter | null>(null)
 const previewArtist = ref<PromptArtist | null>(null)
 const previewLens = ref<LensTag | null>(null)
+const CHARACTER_ALT_STORAGE_KEY = 'genart.prompt.characterAltPreviews'
 const artistAltFiles = ref<Record<string, string>>({})
 const artistAltFailed = ref<Record<string, boolean>>({})
+const characterAltFiles = ref<Record<string, string>>({})
+const characterAltFailed = ref<Record<string, boolean>>({})
+const useCharacterAltPreviews = ref(localStorage.getItem(CHARACTER_ALT_STORAGE_KEY) !== 'off')
 const detectedR2Base = ref('')
 let copyTimer = 0
 
@@ -2314,7 +2319,82 @@ function artistCopyThumb(id: string, thumb: string | null | undefined) {
   if (id.startsWith('artist:')) {
     return artistAltUrl(id.slice('artist:'.length)) || null
   }
+  if (id.startsWith('character:')) {
+    const tag = id.slice('character:'.length).split(':', 1)[0] ?? ''
+    if (tag && useCharacterAltPreviews.value && !characterAltFailed.value[tag]) {
+      const alt = characterAltUrl(tag, thumb)
+      if (alt) {
+        return alt
+      }
+    }
+  }
   return thumb ?? null
+}
+
+async function loadCharacterAltPreviews() {
+  try {
+    const response = await fetch('/character-alt-previews.json')
+    if (!response.ok) {
+      return
+    }
+    const data = (await response.json()) as Record<string, string>
+    if (data && typeof data === 'object') {
+      characterAltFiles.value = data
+    }
+  } catch {
+    characterAltFiles.value = {}
+  }
+}
+
+function characterAltFile(tag: string) {
+  return characterAltFiles.value[tag] ?? ''
+}
+
+function characterAltUrl(tag: string, fallbackThumbUrl?: string | null) {
+  const file = characterAltFile(tag)
+  if (!file) {
+    return ''
+  }
+  const encoded = encodeURIComponent(file)
+  const envBase = (import.meta.env.VITE_THUMBS_PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '')
+  if (envBase) {
+    return `${envBase}/characters/alt-previews/${encoded}`
+  }
+  if (!import.meta.env.DEV) {
+    const r2Base = resolveArtistR2Base(fallbackThumbUrl)
+    if (r2Base) {
+      return `${r2Base}/characters/alt-previews/${encoded}`
+    }
+  }
+  return resolveThumbnailUrl(
+    `/api/public/prompt-library/thumbs/characters/alt-previews/${encoded}`,
+  )
+}
+
+function markCharacterAltFailed(tag: string) {
+  if (!tag || characterAltFailed.value[tag]) {
+    return
+  }
+  characterAltFailed.value = { ...characterAltFailed.value, [tag]: true }
+}
+
+function setCharacterAltPreviewMode(enabled: boolean) {
+  useCharacterAltPreviews.value = enabled
+  try {
+    localStorage.setItem(CHARACTER_ALT_STORAGE_KEY, enabled ? 'on' : 'off')
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function characterDisplaySrc(character: { tag: string; thumbnailUrl?: string | null }) {
+  if (useCharacterAltPreviews.value && !characterAltFailed.value[character.tag]) {
+    const alt = characterAltUrl(character.tag, character.thumbnailUrl)
+    if (alt) {
+      return alt
+    }
+  }
+  return hasThumbnail(character.thumbnailUrl) ? thumbSrc(character.thumbnailUrl) : ''
 }
 
 function artistPromptText(artist: PromptArtist) {
@@ -2385,7 +2465,7 @@ async function copyCharacterText(character: PromptCharacter, mode: 'trigger' | '
     id: `character:${character.tag}:${mode}`,
     name: character.name,
     tags: splitPromptTags(text),
-    thumb: character.thumbnailUrl,
+    thumb: characterDisplaySrc(character) || character.thumbnailUrl,
     kind: 'characters',
   }
   copiedKey.value = ''
@@ -3511,6 +3591,22 @@ function scrollChips(event: WheelEvent) {
           </div>
         </template>
         <template v-if="section === 'characters'">
+          <div class="page-tools">
+            <button
+              type="button"
+              :class="{ on: useCharacterAltPreviews }"
+              @click="setCharacterAltPreviewMode(true)"
+            >
+              自製縮圖
+            </button>
+            <button
+              type="button"
+              :class="{ on: !useCharacterAltPreviews }"
+              @click="setCharacterAltPreviewMode(false)"
+            >
+              原始縮圖
+            </button>
+          </div>
           <div class="active-chips">
             <button
               v-for="chip in activeFacetChips"
@@ -3662,12 +3758,13 @@ function scrollChips(event: WheelEvent) {
             v-for="character in characters"
             :key="character.tag"
             class="card"
-            :class="{ picked: characterJoined(character.tag), 'no-thumb': !hasThumbnail(character.thumbnailUrl) }"
+            :class="{ picked: characterJoined(character.tag), 'no-thumb': !characterDisplaySrc(character) }"
           >
             <div class="frame">
               <LibraryThumb
-                :src="hasThumbnail(character.thumbnailUrl) ? thumbSrc(character.thumbnailUrl) : ''"
+                :src="characterDisplaySrc(character)"
                 :alt="character.name"
+                @error="markCharacterAltFailed(character.tag)"
               >
                 <div class="placeholder">
                   <strong>{{ character.name }}</strong>
@@ -4210,7 +4307,12 @@ function scrollChips(event: WheelEvent) {
 
     <div v-if="previewCharacter || previewArtist || previewLens" class="sheet preview-sheet" @click.self="previewCharacter = null; previewArtist = null; previewLens = null">
       <figure v-if="previewCharacter" class="preview" role="dialog" aria-modal="true" :aria-label="previewCharacter.name">
-        <img v-if="hasThumbnail(previewCharacter.thumbnailUrl)" :src="thumbSrc(previewCharacter.thumbnailUrl)" :alt="previewCharacter.name" />
+        <img
+          v-if="characterDisplaySrc(previewCharacter)"
+          :src="characterDisplaySrc(previewCharacter)"
+          :alt="previewCharacter.name"
+          @error="markCharacterAltFailed(previewCharacter.tag)"
+        />
         <div v-else class="placeholder preview-placeholder">
           <strong>{{ previewCharacter.name }}</strong>
           <span>{{ previewCharacter.seriesName || previewCharacter.seriesTag }}</span>
@@ -4221,10 +4323,17 @@ function scrollChips(event: WheelEvent) {
           <span>{{ previewCharacter.seriesName || previewCharacter.tag }}</span>
         </figcaption>
         <div class="preview-actions">
+          <button
+            v-if="characterAltFile(previewCharacter.tag)"
+            type="button"
+            @click="setCharacterAltPreviewMode(!useCharacterAltPreviews)"
+          >
+            {{ useCharacterAltPreviews ? '切換原始縮圖' : '切換自製縮圖' }}
+          </button>
           <button type="button" @click="copyCharacterText(previewCharacter, 'trigger', $event)">
             {{ characterButtonLabel(previewCharacter.tag, 'trigger', '複製 Trigger') }}
           </button>
-          <button v-if="!hasThumbnail(previewCharacter.thumbnailUrl)" type="button" @click="copyCharacterText(previewCharacter, 'all', $event)">
+          <button v-if="!characterDisplaySrc(previewCharacter)" type="button" @click="copyCharacterText(previewCharacter, 'all', $event)">
             {{ characterButtonLabel(previewCharacter.tag, 'all', '複製 Trigger + tags') }}
           </button>
           <button type="button" @click="chooseCharacter(previewCharacter, $event)">

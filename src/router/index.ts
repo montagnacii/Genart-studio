@@ -90,6 +90,18 @@ const router = createRouter({
       meta: { requiresAdmin: true },
       component: () => import('../views/PixaiStudioView.vue'),
     },
+    {
+      path: '/mobile/review',
+      name: 'mobile-review',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/MobileDailyReviewView.vue'),
+    },
+    {
+      path: '/mobile/todos',
+      name: 'mobile-todos',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/MobileTodosView.vue'),
+    },
 
     {
       path: '/:pathMatch(.*)*',
