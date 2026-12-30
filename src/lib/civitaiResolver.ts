@@ -6,6 +6,8 @@ export type ParsedModelEntry = {
   weight: string | null
   hash: string | null
   modelType: 'Checkpoint' | 'LORA' | null
+  source?: 'civitai' | 'pixai'
+  pixaiInfo?: ResolvedCivitaiModel | null
 }
 
 export type ResolvedCivitaiModel = {
@@ -151,6 +153,157 @@ function extractModelHash(allParams: Record<string, string>): string | null {
   return null
 }
 
+function isPixaiSource(allParams: Record<string, string>): boolean {
+  for (const [k, v] of Object.entries(allParams)) {
+    const lowKey = k.trim().toLowerCase()
+    if (
+      lowKey === '來源工具'
+      || lowKey === 'source'
+      || lowKey === 'sourcetool'
+      || lowKey === 'source_tool'
+      || lowKey === 'pixaitaskid'
+    ) {
+      if (lowKey === 'pixaitaskid' && v.trim()) {
+        return true
+      }
+      if (v.trim().toLowerCase().includes('pixai')) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function buildPixaiModelUrl(modelId: string | null, versionId: string | null, cleanName: string): string {
+  if (modelId && versionId) {
+    return `https://pixai.art/model/${encodeURIComponent(modelId)}-${encodeURIComponent(versionId)}`
+  }
+  if (modelId) {
+    return `https://pixai.art/model/${encodeURIComponent(modelId)}`
+  }
+  if (versionId) {
+    return `https://pixai.art/model/${encodeURIComponent(versionId)}`
+  }
+  if (/^\d{10,}$/.test(cleanName)) {
+    return `https://pixai.art/model/${encodeURIComponent(cleanName)}`
+  }
+  return `https://pixai.art/search?q=${encodeURIComponent(cleanName)}`
+}
+
+function splitTriggerWords(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v ?? '').trim()).filter(Boolean)
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+function parsePixaiLoraEntries(paramKey: string, rawValue: string): ParsedModelEntry[] | null {
+  const trimmed = rawValue.trim()
+  if (!trimmed.startsWith('[') && !trimmed.startsWith('{')) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    // Case 1: Array of HistoryLoraSnapshot objects from pixai-studio
+    if (Array.isArray(parsed)) {
+      const entries: ParsedModelEntry[] = []
+      parsed.forEach((item, index) => {
+        if (!item || typeof item !== 'object') {
+          return
+        }
+        const rec = item as Record<string, unknown>
+        const modelId = typeof rec.modelId === 'string' && rec.modelId.trim() ? rec.modelId.trim() : null
+        const versionId = typeof rec.versionId === 'string' && rec.versionId.trim() ? rec.versionId.trim() : null
+        const title = typeof rec.title === 'string' && rec.title.trim()
+          ? rec.title.trim()
+          : (typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : null)
+        const cleanName = title || versionId || modelId || ''
+        if (!cleanName) {
+          return
+        }
+        const weightNum = typeof rec.weight === 'number'
+          ? rec.weight
+          : (typeof rec.weight === 'string' && rec.weight.trim() ? Number(rec.weight) : null)
+        const weight = weightNum !== null && Number.isFinite(weightNum) ? String(weightNum) : null
+        const trainedWords = splitTriggerWords(rec.triggerWords ?? rec.trainedWords)
+        const previewUrl = (typeof rec.thumbnailUrl === 'string' && rec.thumbnailUrl.trim())
+          ? rec.thumbnailUrl.trim()
+          : ((typeof rec.previewUrl === 'string' && rec.previewUrl.trim()) ? rec.previewUrl.trim() : null)
+        const versionName = typeof rec.loraBaseModelType === 'string' && rec.loraBaseModelType.trim()
+          ? rec.loraBaseModelType.trim()
+          : (typeof rec.versionName === 'string' && rec.versionName.trim() ? rec.versionName.trim() : null)
+        const url = buildPixaiModelUrl(modelId, versionId, cleanName)
+        entries.push({
+          id: `${paramKey}:pixai:${index}:${versionId || modelId || cleanName}`,
+          rawItem: weight ? `${cleanName} (${weight})` : cleanName,
+          rawPath: cleanName,
+          cleanName,
+          weight,
+          hash: null,
+          modelType: 'LORA',
+          source: 'pixai',
+          pixaiInfo: {
+            matched: Boolean(modelId || versionId || trainedWords.length > 0 || previewUrl),
+            matchType: 'none',
+            url,
+            modelId: null,
+            modelVersionId: null,
+            modelName: title || cleanName,
+            versionName,
+            trainedWords,
+            previewUrl,
+          },
+        })
+      })
+      return entries
+    }
+
+    // Case 2: Map of { versionId: weight }
+    if (parsed && typeof parsed === 'object') {
+      const entries: ParsedModelEntry[] = []
+      Object.entries(parsed as Record<string, unknown>).forEach(([k, v], index) => {
+        const cleanName = k.trim()
+        if (!cleanName) {
+          return
+        }
+        const weight = (typeof v === 'number' || (typeof v === 'string' && v.trim())) ? String(v) : null
+        const isNumericId = /^\d{10,}$/.test(cleanName)
+        entries.push({
+          id: `${paramKey}:pixai:${index}:${cleanName}`,
+          rawItem: weight ? `${cleanName} (${weight})` : cleanName,
+          rawPath: cleanName,
+          cleanName,
+          weight,
+          hash: null,
+          modelType: 'LORA',
+          source: 'pixai',
+          pixaiInfo: {
+            matched: isNumericId,
+            matchType: 'none',
+            url: buildPixaiModelUrl(null, isNumericId ? cleanName : null, cleanName),
+            modelId: null,
+            modelVersionId: null,
+            modelName: cleanName,
+            versionName: null,
+            trainedWords: [],
+            previewUrl: null,
+          },
+        })
+      })
+      return entries
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function parseModelEntries(
   paramKey: string,
   rawValue: string,
@@ -161,6 +314,15 @@ export function parseModelEntries(
   }
   const lowKey = paramKey.trim().toLowerCase()
   const isLoraKey = lowKey.includes('lora')
+  const pixai = isPixaiSource(allParams)
+
+  if (isLoraKey) {
+    const pixaiJsonEntries = parsePixaiLoraEntries(paramKey, rawValue)
+    if (pixaiJsonEntries) {
+      return pixaiJsonEntries
+    }
+  }
+
   const isPrimaryModel =
     lowKey === 'model'
     || lowKey === 'checkpoint'
@@ -171,8 +333,8 @@ export function parseModelEntries(
     : isPrimaryModel
       ? 'Checkpoint'
       : null
-  const loraHashes = isLoraKey ? extractLoraHashes(allParams) : new Map<string, string>()
-  const modelHash = isPrimaryModel ? extractModelHash(allParams) : null
+  const loraHashes = isLoraKey && !pixai ? extractLoraHashes(allParams) : new Map<string, string>()
+  const modelHash = isPrimaryModel && !pixai ? extractModelHash(allParams) : null
 
   const rawParts = isLoraKey || rawValue.includes(',')
     ? rawValue.split(',').map((s) => s.trim()).filter(Boolean)
@@ -187,6 +349,31 @@ export function parseModelEntries(
     if (!cleanName) {
       return
     }
+    if (pixai && isLoraKey) {
+      const isNumericId = /^\d{10,}$/.test(cleanName)
+      entries.push({
+        id: `${paramKey}:pixai:${index}:${cleanName}`,
+        rawItem: part,
+        rawPath,
+        cleanName,
+        weight,
+        hash: null,
+        modelType: 'LORA',
+        source: 'pixai',
+        pixaiInfo: {
+          matched: isNumericId,
+          matchType: 'none',
+          url: buildPixaiModelUrl(null, isNumericId ? cleanName : null, cleanName),
+          modelId: null,
+          modelVersionId: null,
+          modelName: cleanName,
+          versionName: null,
+          trainedWords: [],
+          previewUrl: null,
+        },
+      })
+      return
+    }
     const matchedHash = isLoraKey
       ? (loraHashes.get(cleanName.toLowerCase()) ?? null)
       : (rawParts.length === 1 ? modelHash : null)
@@ -198,6 +385,7 @@ export function parseModelEntries(
       weight,
       hash: matchedHash,
       modelType,
+      source: 'civitai',
     })
   })
   return entries

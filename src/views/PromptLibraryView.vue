@@ -34,7 +34,19 @@ import {
   type FacetGroup,
   type PromptPreset,
 } from '@/api/promptLibraryApi'
+import ArtistCompareModal from '@/components/prompt/ArtistCompareModal.vue'
 import LibraryThumb from '@/components/prompt/LibraryThumb.vue'
+import MultiCharacterStageModal, {
+  type StageDepth,
+  type StageHorizontal,
+  type StagedCharacter,
+} from '@/components/prompt/MultiCharacterStageModal.vue'
+import SavedMaterialsModal, {
+  type PickedSummaryItem,
+  type SavedCategoryTab,
+  type SavedFolderChip,
+  type SavedMaterialItem,
+} from '@/components/prompt/SavedMaterialsModal.vue'
 import PixaiGeneratePanel from '@/components/prompt/PixaiGeneratePanel.vue'
 import PromptDrawPanel from '@/components/prompt/PromptDrawPanel.vue'
 import TagCategoryView from '@/components/prompt/TagCategoryView.vue'
@@ -233,6 +245,9 @@ const recentCopies = ref<PromptBundle[]>(readRecentCopies())
 const pickPreview = ref<{ src: string; top: number; right: number } | null>(null)
 const materialTab = ref<'recent' | 'saved'>('recent')
 const recentClearOpen = ref(false)
+const savedModalOpen = ref(false)
+const savedModalTick = ref(0)
+const savedLoading = ref(false)
 const savedArtists = ref<PromptArtist[]>([])
 const settingsOpen = ref(false)
 const status = ref('')
@@ -480,6 +495,9 @@ const emptyCatalogText = computed(() => {
     return '沒有符合的畫面風格詞。'
   }
   if (section.value === 'characters') {
+    if (characterGroupId.value === 'fav') {
+      return '還沒有收藏的角色。在卡片上按 ♡ 就能加入這裡。'
+    }
     if (characterGroupId.value) {
       return '這個群組還沒有角色。點卡片上的資料夾就能加入。'
     }
@@ -504,7 +522,204 @@ const pagedPresets = computed(() => {
 
 const promptKindsInOrder: DrawerKind[] = ['artists', 'characters', ...DRAWER_ORDER, 'composition']
 
-const promptText = computed(() => orderedPhrases().flatMap(phraseTokens).join(', '))
+const drawerStagePos = ref<Record<string, { horizontal: StageHorizontal; depth: StageDepth }>>({})
+
+function normalizeStageToken(raw: string) {
+  return raw.replaceAll('_', ' ').replace(/\s+/g, ' ').trim()
+}
+
+function dedupeStageTokens(list: string[]) {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of list) {
+    const clean = normalizeStageToken(raw)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+function stagePrefixText(horizontal: StageHorizontal, depth: StageDepth) {
+  const h = horizontal === 'left'
+    ? 'On the left'
+    : horizontal === 'right'
+      ? 'On the right'
+      : 'In the center'
+  if (depth === 'foreground') return `${h} in the foreground,`
+  if (depth === 'background') return `${h} in the background,`
+  return `${h},`
+}
+
+function stageBadgeText(horizontal: StageHorizontal, depth: StageDepth) {
+  const h = horizontal === 'left' ? '左' : horizontal === 'right' ? '右' : '中'
+  if (depth === 'foreground') return `${h}前`
+  if (depth === 'background') return `${h}後`
+  return h
+}
+
+function extractCharacterTagFromKey(key: string) {
+  if (key.startsWith('character:')) {
+    return key.slice('character:'.length)
+  }
+  if (key.startsWith('bundle:character:')) {
+    return key.slice('bundle:character:'.length).replace(/:(trigger|all)$/, '')
+  }
+  return ''
+}
+
+function findCharacterMeta(tag: string) {
+  if (!tag) return null
+  return (
+    characters.value.find((c) => c.tag === tag)
+    ?? favoriteCharacters.value.find((c) => c.tag === tag)
+    ?? stagedCharacters.value.find((s) => s.character.tag === tag)?.character
+    ?? null
+  )
+}
+
+const drawerCharacterItems = computed(() =>
+  orderedPhrases().filter(
+    (item) => item.group === 'characters' && !item.muted && item.key !== 'bundle:multi-character-stage',
+  ),
+)
+
+const drawerMultiStageActive = computed(() => drawerCharacterItems.value.length >= 2)
+
+function drawerCharPosition(key: string, index: number, total: number): { horizontal: StageHorizontal; depth: StageDepth } {
+  const saved = drawerStagePos.value[key]
+  if (saved) return saved
+  const charTag = extractCharacterTagFromKey(key)
+  if (charTag) {
+    const staged = stagedCharacters.value.find((s) => s.character.tag === charTag)
+    if (staged) {
+      return { horizontal: staged.horizontal, depth: staged.depth }
+    }
+  }
+  const defaults = defaultHorizontals(total)
+  return {
+    horizontal: defaults[index] ?? 'right',
+    depth: 'normal',
+  }
+}
+
+function setDrawerCharPosition(key: string, patch: { horizontal?: StageHorizontal; depth?: StageDepth }) {
+  const idx = drawerCharacterItems.value.findIndex((item) => item.key === key)
+  const current = drawerCharPosition(key, idx >= 0 ? idx : 0, Math.max(drawerCharacterItems.value.length, 2))
+  const next = {
+    horizontal: patch.horizontal ?? current.horizontal,
+    depth: patch.depth ?? current.depth,
+  }
+  drawerStagePos.value = { ...drawerStagePos.value, [key]: next }
+  const charTag = extractCharacterTagFromKey(key)
+  if (charTag && stagedCharacters.value.some((s) => s.character.tag === charTag)) {
+    updateStagePosition(charTag, next)
+  }
+}
+
+const drawerStageSummary = computed(() => {
+  const items = drawerCharacterItems.value
+  if (items.length < 2) {
+    return { headerLine: '', byKey: {} as Record<string, string>, badgeByKey: {} as Record<string, string> }
+  }
+
+  let girls = 0
+  let boys = 0
+  const seriesList: string[] = []
+  for (const item of items) {
+    const lowerTokens = item.tokens.map((t) => normalizeStageToken(t).toLowerCase())
+    if (lowerTokens.includes('1boy') || lowerTokens.includes('boy')) {
+      boys += 1
+    } else {
+      girls += 1
+    }
+    const charTag = extractCharacterTagFromKey(item.key)
+    const meta = findCharacterMeta(charTag)
+    if (meta?.seriesTag) {
+      seriesList.push(meta.seriesTag)
+    } else if (item.tokens.length >= 2) {
+      const maybeSeries = normalizeStageToken(item.tokens[1] ?? '')
+      if (maybeSeries && !/^1(girl|boy)$/.test(maybeSeries.toLowerCase())) {
+        // Only hoist if it looks like a copyright/series token right after character name
+        const firstLower = normalizeStageToken(item.tokens[0] ?? '').toLowerCase()
+        if (charTag && firstLower === normalizeStageToken(charTag).toLowerCase()) {
+          seriesList.push(maybeSeries)
+        }
+      }
+    }
+  }
+
+  const countParts: string[] = []
+  if (girls > 0) countParts.push(girls === 1 ? '1girl' : `${girls}girls`)
+  if (boys > 0) countParts.push(boys === 1 ? '1boy' : `${boys}boys`)
+  const uniqueSeries = dedupeStageTokens(seriesList)
+  const seriesKeySet = new Set(uniqueSeries.map((s) => s.toLowerCase()))
+  const headerLine = `${dedupeStageTokens([...countParts, ...uniqueSeries]).join(', ')}.`
+
+  const byKey: Record<string, string> = {}
+  const badgeByKey: Record<string, string> = {}
+  items.forEach((item, index) => {
+    const pos = drawerCharPosition(item.key, index, items.length)
+    const prefix = stagePrefixText(pos.horizontal, pos.depth)
+    const filtered = dedupeStageTokens(item.tokens).filter(
+      (token, tokenIdx) => !(tokenIdx > 0 && seriesKeySet.has(token.toLowerCase())),
+    )
+    const formatted = filtered.map((tag) => formatTag(tag, item.weight, item.group, syntaxMode.value))
+    byKey[item.key] = `${prefix} ${formatted.join(', ')}.`
+    badgeByKey[item.key] = stageBadgeText(pos.horizontal, pos.depth)
+  })
+
+  return { headerLine, byKey, badgeByKey }
+})
+
+function phraseDisplayText(phrase: { key: string; weight: number; tokens: string[]; group: DrawerKind; muted?: boolean }) {
+  if (drawerMultiStageActive.value && !phrase.muted && drawerStageSummary.value.byKey[phrase.key]) {
+    return drawerStageSummary.value.byKey[phrase.key]!
+  }
+  return phrasePreview(phrase)
+}
+
+const promptText = computed(() => {
+  const all = orderedPhrases()
+  if (!drawerMultiStageActive.value) {
+    return all.flatMap(phraseTokens).join(', ')
+  }
+  const stage = drawerStageSummary.value
+  const beforeTokens: string[] = []
+  const charParagraphs: string[] = []
+  const afterTokens: string[] = []
+  let seenChar = false
+
+  for (const item of all) {
+    if (item.muted) continue
+    if (item.group === 'characters' && stage.byKey[item.key]) {
+      seenChar = true
+      charParagraphs.push(stage.byKey[item.key]!)
+      continue
+    }
+    const tokens = phraseTokens(item)
+    if (!seenChar) {
+      beforeTokens.push(...tokens)
+    } else {
+      afterTokens.push(...tokens)
+    }
+  }
+
+  const blocks: string[] = []
+  if (beforeTokens.length) {
+    blocks.push(beforeTokens.join(', '))
+  }
+  if (stage.headerLine) {
+    blocks.push(stage.headerLine)
+  }
+  blocks.push(...charParagraphs)
+  if (afterTokens.length) {
+    blocks.push(afterTokens.join(', '))
+  }
+  return blocks.join('\n\n')
+})
 watch(promptText, (text, previous) => {
   if (!text && previous === undefined) {
     return
@@ -622,7 +837,40 @@ function phrasesFor(kind: DrawerKind) {
 }
 
 function orderedPhrases() {
+  const knownKinds = new Set<string>(promptKindsInOrder)
   const items = promptKindsInOrder.flatMap((kind) => phrasesFor(kind))
+  for (const mod of pickedModifiers.value) {
+    if (!knownKinds.has(mod.category)) {
+      items.push({
+        key: `modifier:${mod.tagEn}`,
+        label: mod.thumbnailUrl ? mod.tagEn.replaceAll('_', ' ') : (mod.labelZh || mod.tagEn),
+        thumb: mod.thumbnailUrl ?? null,
+        count: 1,
+        weight: mod.weight,
+        muted: mod.muted ?? false,
+        tokens: [mod.tagEn],
+        detail: mod.thumbnailUrl ? mod.labelZh : mod.tagEn,
+        kindLabel: '標籤',
+        group: 'composition' as DrawerKind,
+      })
+    }
+  }
+  for (const bundle of pickedBundles.value) {
+    if (!knownKinds.has(bundle.kind)) {
+      items.push({
+        key: `bundle:${bundle.id}`,
+        label: bundle.name,
+        thumb: bundle.thumb,
+        count: Math.max(bundle.tags.length, 1),
+        weight: bundle.weight ?? 1,
+        muted: bundle.muted ?? false,
+        tokens: bundle.tags,
+        detail: bundle.tags.join(', '),
+        kindLabel: '組合',
+        group: 'composition' as DrawerKind,
+      })
+    }
+  }
   const order = phraseOrders.value.all ?? []
   if (!order.length) {
     return items
@@ -698,7 +946,6 @@ const phraseEmpty = computed(() => {
 })
 
 const reusableCopies = computed(() => recentCopies.value.filter(isReusableCopy))
-const canClearRecent = computed(() => materialTab.value === 'recent' && reusableCopies.value.length > 0)
 
 const addedMaterials = computed(() => {
   const live = orderedPhrases().map((item) => ({
@@ -719,30 +966,230 @@ const addedMaterials = computed(() => {
   return [...live, ...history]
 })
 
+const canClearRecent = computed(() => materialTab.value === 'recent' && addedMaterials.value.length > 0)
+
+function readCatalogSaved<T>(kind: 'Favorites' | 'Folders' | 'Links', type: CatalogType): T[] {
+  try {
+    const key = `genart.prompt.catalog.${kind}.${type}.${user.value?.id ?? 'guest'}`
+    const raw = JSON.parse(localStorage.getItem(key) || '[]') as T[]
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+const savedModalData = computed(() => {
+  void savedModalTick.value
+  const items: SavedMaterialItem[] = []
+  const folders: SavedFolderChip[] = []
+  const counts: Record<string, number> = {
+    artists: 0,
+    characters: 0,
+  }
+
+  for (const artist of savedArtists.value) {
+    const folderIds = markOf(artist.tag).categoryIds ?? []
+    items.push({
+      id: `fav-artist:${artist.tag}`,
+      categoryId: 'artists',
+      categoryLabel: '畫師',
+      name: artist.name,
+      subtitle: artist.tag,
+      thumb: artistAltUrl(artist.tag, artist.thumbnailUrl) || artist.thumbnailUrl || null,
+      joined: artistSelected(artist.tag) || pickedBundles.value.some((item) => item.id === `artist:${artist.tag}`),
+      folderIds,
+    })
+    counts.artists = (counts.artists ?? 0) + 1
+  }
+  for (const cat of artistCategories.value) {
+    const count = items.filter((i) => i.categoryId === 'artists' && i.folderIds.includes(cat.id)).length
+    folders.push({ id: cat.id, categoryId: 'artists', name: cat.name, color: cat.color, count })
+  }
+
+  for (const character of favoriteCharacters.value) {
+    const folderIds = characterMarks.value[character.tag]?.categoryIds ?? []
+    items.push({
+      id: `fav-character:${character.tag}`,
+      categoryId: 'characters',
+      categoryLabel: '角色',
+      name: character.name,
+      subtitle: character.seriesName || character.tag,
+      thumb: characterDisplaySrc(character) || character.thumbnailUrl || null,
+      joined: characterJoined(character.tag),
+      folderIds,
+    })
+    counts.characters = (counts.characters ?? 0) + 1
+  }
+  for (const cat of characterCategories.value) {
+    const count = items.filter((i) => i.categoryId === 'characters' && i.folderIds.includes(cat.id)).length
+    folders.push({ id: cat.id, categoryId: 'characters', name: cat.name, color: cat.color, count })
+  }
+
+  for (const type of CATALOG_TYPES) {
+    const favs = readCatalogSaved<LensTag>('Favorites', type)
+    const typeFolders = readCatalogSaved<ArtistCategory>('Folders', type)
+    const typeLinks = readCatalogSaved<{ categoryId: number; tagEn: string }>('Links', type)
+    const drawer = CATALOG_DRAWER[type]
+    const seen = new Set<string>()
+
+    const pushTag = (tag: LensTag, legacyLens = false) => {
+      if (!tag?.tagEn || seen.has(tag.tagEn)) return
+      seen.add(tag.tagEn)
+      const folderIds = typeLinks.filter((l) => l.tagEn === tag.tagEn).map((l) => l.categoryId)
+      const joined = pickedModifiers.value.some((m) => m.category === drawer && m.tagEn === tag.tagEn)
+        || pickedBundles.value.some((b) => b.id === `modifier:${tag.tagEn}`)
+      items.push({
+        id: legacyLens ? `fav-lens:${tag.tagEn}` : `fav-cat:${type}:${tag.tagEn}`,
+        categoryId: type,
+        categoryLabel: CATALOG_LABEL[type],
+        name: tag.labelZh || tag.tagEn.replaceAll('_', ' '),
+        subtitle: tag.tagEn.replaceAll('_', ' '),
+        thumb: tag.previewUrl || null,
+        joined,
+        folderIds,
+      })
+      counts[type] = (counts[type] ?? 0) + 1
+    }
+
+    for (const tag of favs) {
+      pushTag(tag, false)
+    }
+    if (type === 'camera') {
+      for (const tag of favoriteLenses.value) {
+        pushTag(tag, true)
+      }
+    }
+    for (const folder of typeFolders) {
+      const count = items.filter((i) => i.categoryId === type && i.folderIds.includes(folder.id)).length
+      folders.push({ id: folder.id, categoryId: type, name: folder.name, color: folder.color, count })
+    }
+  }
+
+  const tabs: SavedCategoryTab[] = [
+    { id: 'artists', label: '畫師', count: counts.artists ?? 0 },
+    { id: 'characters', label: '角色', count: counts.characters ?? 0 },
+    ...CATALOG_TYPES
+      .filter((type) => (counts[type] ?? 0) > 0)
+      .map((type) => ({ id: type, label: CATALOG_LABEL[type], count: counts[type] ?? 0 })),
+  ]
+
+  return { items, tabs, folders }
+})
+
+const savedPickedSummary = computed<PickedSummaryItem[]>(() =>
+  orderedPhrases().map((item) => ({
+    key: item.key,
+    label: item.label,
+    kindLabel: item.kindLabel,
+    thumb: item.thumb,
+    muted: item.muted,
+  })),
+)
+
+function openSavedModal() {
+  materialTab.value = 'saved'
+  savedModalTick.value += 1
+  savedModalOpen.value = true
+  savedLoading.value = true
+  void loadSavedArtists().finally(() => {
+    savedLoading.value = false
+  })
+}
+
+function onSavedModalSelect(item: SavedMaterialItem, event?: Event) {
+  if (item.id.startsWith('fav-artist:')) {
+    const tag = item.id.slice('fav-artist:'.length)
+    const artist = savedArtists.value.find((a) => a.tag === tag)
+    if (!artist) return
+    if (pickedBundles.value.some((b) => b.id === `artist:${tag}`)) {
+      pickedBundles.value = pickedBundles.value.filter((b) => b.id !== `artist:${tag}`)
+      releaseBadge()
+      return
+    }
+    toggleArtist(artist, event)
+    return
+  }
+  if (item.id.startsWith('fav-character:')) {
+    const tag = item.id.slice('fav-character:'.length)
+    const character = favoriteCharacters.value.find((c) => c.tag === tag)
+    if (!character) return
+    if (characterJoined(tag)) {
+      clearCharacterAdds(tag)
+      releaseBadge()
+      return
+    }
+    chooseCharacter(character, event)
+    return
+  }
+  if (item.id.startsWith('fav-lens:')) {
+    const tagEn = item.id.slice('fav-lens:'.length)
+    const tag = favoriteLenses.value.find((t) => t.tagEn === tagEn)
+    if (!tag) return
+    if (pickedBundles.value.some((b) => b.id === `modifier:${tagEn}`)) {
+      pickedBundles.value = pickedBundles.value.filter((b) => b.id !== `modifier:${tagEn}`)
+      releaseBadge()
+      return
+    }
+    toggleLens(tag, event)
+    return
+  }
+  if (item.id.startsWith('fav-cat:')) {
+    const rest = item.id.slice('fav-cat:'.length)
+    const sep = rest.indexOf(':')
+    if (sep <= 0) return
+    const type = rest.slice(0, sep) as CatalogType
+    const tagEn = rest.slice(sep + 1)
+    if (!isCatalogType(type)) return
+    const drawer = CATALOG_DRAWER[type]
+    if (pickedModifiers.value.some((m) => m.category === drawer && m.tagEn === tagEn)) {
+      pickedModifiers.value = pickedModifiers.value.filter((m) => !(m.category === drawer && m.tagEn === tagEn))
+      releaseBadge()
+      return
+    }
+    pickedModifiers.value = [
+      ...pickedModifiers.value,
+      {
+        category: drawer,
+        tagEn,
+        labelZh: item.name,
+        weight: 1,
+        thumbnailUrl: item.thumb,
+      },
+    ]
+    drawerKind.value = 'all'
+    flyToPrompt(event)
+    return
+  }
+  useMaterial(item.id, event)
+}
+
+async function onSavedModalRemoveFavorite(item: SavedMaterialItem) {
+  if (item.id.startsWith('fav-cat:')) {
+    const rest = item.id.slice('fav-cat:'.length)
+    const sep = rest.indexOf(':')
+    if (sep <= 0) return
+    const type = rest.slice(0, sep) as CatalogType
+    const tagEn = rest.slice(sep + 1)
+    if (!isCatalogType(type)) return
+    const key = `genart.prompt.catalog.Favorites.${type}.${user.value?.id ?? 'guest'}`
+    const next = readCatalogSaved<LensTag>('Favorites', type).filter((t) => t.tagEn !== tagEn)
+    localStorage.setItem(key, JSON.stringify(next))
+    savedModalTick.value += 1
+    return
+  }
+  await removeMaterial(item.id)
+}
+
 const materialChips = computed(() => {
   if (materialTab.value === 'recent') {
     return addedMaterials.value
   }
-  return [
-    ...savedArtists.value.map((artist) => ({
-      id: `fav-artist:${artist.tag}`,
-      name: artist.name,
-      thumb: artistAltUrl(artist.tag) || null,
-      joined: artistSelected(artist.tag) || pickedBundles.value.some((item) => item.id === `artist:${artist.tag}`),
-    })),
-    ...favoriteCharacters.value.map((character) => ({
-      id: `fav-character:${character.tag}`,
-      name: character.name,
-      thumb: characterDisplaySrc(character) || character.thumbnailUrl,
-      joined: characterJoined(character.tag),
-    })),
-    ...favoriteLenses.value.map((tag) => ({
-      id: `fav-lens:${tag.tagEn}`,
-      name: tag.tagEn.replaceAll('_', ' '),
-      thumb: tag.previewUrl,
-      joined: lensSelected(tag) || pickedBundles.value.some((item) => item.id === `modifier:${tag.tagEn}`),
-    })),
-  ]
+  return savedModalData.value.items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    thumb: item.thumb,
+    joined: item.joined,
+  }))
 })
 
 let searchTimer = 0
@@ -882,7 +1329,6 @@ onMounted(() => {
   railOpen.value = !wasNarrow
   window.addEventListener('resize', syncNarrowScreen)
   void loadArtistAltPreviews()
-  void loadCharacterAltPreviews()
   void reload().finally(() => {
     void loadLibrary()
   })
@@ -1146,6 +1592,9 @@ function toggleCharacterFavorite(character: PromptCharacter) {
     ? favoriteCharacters.value.filter((item) => item.tag !== character.tag)
     : [character, ...favoriteCharacters.value]
   persistFavoriteCharacters()
+  if (section.value === 'characters' && characterGroupId.value === 'fav') {
+    void reload()
+  }
 }
 
 async function loadLibrary() {
@@ -1163,7 +1612,11 @@ async function loadLibrary() {
     favoriteCount.value = library.favoriteCount
     testedCount.value = library.testedCount
     characterCategories.value = await listCharacterCategories(token.value)
-    if (characterGroupId.value && !characterCategories.value.some((item) => String(item.id) === characterGroupId.value)) {
+    if (
+      characterGroupId.value
+      && characterGroupId.value !== 'fav'
+      && !characterCategories.value.some((item) => String(item.id) === characterGroupId.value)
+    ) {
       characterGroupId.value = ''
     }
     if (artistChip.value.startsWith('cat:')) {
@@ -1281,10 +1734,8 @@ function setCharacterGroup(value: string) {
     openLogin()
     return
   }
-  if (characterGroupId.value === value) {
-    return
-  }
-  characterGroupId.value = value
+  const next = characterGroupId.value === value ? '' : value
+  characterGroupId.value = next
   page.value = 1
   void reload()
 }
@@ -1301,7 +1752,7 @@ async function onToggleCharacterCategory(categoryId: number) {
     [tag]: { categoryIds: mark.categoryIds },
   }
   await loadLibrary()
-  if (characterGroupId.value && !mark.categoryIds.includes(Number(characterGroupId.value))) {
+  if (characterGroupId.value && characterGroupId.value !== 'fav' && !mark.categoryIds.includes(Number(characterGroupId.value))) {
     const next = characters.value.filter((item) => item.tag !== tag)
     characters.value = next
     totalElements.value = Math.max(0, totalElements.value - 1)
@@ -1948,12 +2399,174 @@ const copiedKey = ref('')
 const previewCharacter = ref<PromptCharacter | null>(null)
 const previewArtist = ref<PromptArtist | null>(null)
 const previewLens = ref<LensTag | null>(null)
-const CHARACTER_ALT_STORAGE_KEY = 'genart.prompt.characterAltPreviews'
+const COMPARE_ARTISTS_MAX = 4
+const compareArtists = ref<PromptArtist[]>([])
+const compareOpen = ref(false)
+
+function compareIndex(tag: string) {
+  const index = compareArtists.value.findIndex((item) => item.tag === tag)
+  return index >= 0 ? index + 1 : 0
+}
+
+function toggleCompareArtist(artist: PromptArtist) {
+  const exists = compareArtists.value.some((item) => item.tag === artist.tag)
+  if (exists) {
+    compareArtists.value = compareArtists.value.filter((item) => item.tag !== artist.tag)
+    if (compareArtists.value.length === 0) {
+      compareOpen.value = false
+    }
+    return
+  }
+  if (compareArtists.value.length >= COMPARE_ARTISTS_MAX) {
+    status.value = `最多同時比較 ${COMPARE_ARTISTS_MAX} 位畫師`
+    return
+  }
+  compareArtists.value = [...compareArtists.value, artist]
+  status.value = ''
+}
+
+function removeCompareArtist(tag: string) {
+  compareArtists.value = compareArtists.value.filter((item) => item.tag !== tag)
+  if (compareArtists.value.length === 0) {
+    compareOpen.value = false
+  }
+}
+
+function clearCompareArtists() {
+  compareArtists.value = []
+  compareOpen.value = false
+}
+
+function openCompareModal() {
+  if (compareArtists.value.length === 0) {
+    status.value = '請先在畫師卡片上點選「比較」按鈕（最多 4 位）'
+    return
+  }
+  compareOpen.value = true
+}
+
+function addAllCompareArtists() {
+  for (const artist of compareArtists.value) {
+    if (!artistSelected(artist.tag)) {
+      toggleArtist(artist)
+    }
+  }
+}
+
+const STAGE_CHARACTERS_MAX = 3
+const stagedCharacters = ref<StagedCharacter[]>([])
+const stageOpen = ref(false)
+
+function stageIndex(tag: string) {
+  const index = stagedCharacters.value.findIndex((item) => item.character.tag === tag)
+  return index >= 0 ? index + 1 : 0
+}
+
+function defaultHorizontals(count: number): StageHorizontal[] {
+  if (count === 2) return ['left', 'right']
+  if (count >= 3) return ['left', 'center', 'right']
+  return ['center']
+}
+
+function toggleStageCharacter(character: PromptCharacter) {
+  const exists = stagedCharacters.value.some((item) => item.character.tag === character.tag)
+  if (exists) {
+    const next = stagedCharacters.value.filter((item) => item.character.tag !== character.tag)
+    stagedCharacters.value = next
+    if (next.length === 0) {
+      stageOpen.value = false
+    }
+    return
+  }
+  if (stagedCharacters.value.length >= STAGE_CHARACTERS_MAX) {
+    status.value = `最多同時選取 ${STAGE_CHARACTERS_MAX} 位角色`
+    return
+  }
+  const nextCount = stagedCharacters.value.length + 1
+  const presets = defaultHorizontals(nextCount)
+  const next = [
+    ...stagedCharacters.value.map((item, idx) => ({
+      ...item,
+      horizontal: presets[idx] ?? item.horizontal,
+    })),
+    {
+      character,
+      horizontal: presets[nextCount - 1] ?? 'right',
+      depth: 'normal' as StageDepth,
+    },
+  ]
+  stagedCharacters.value = next
+  status.value = ''
+}
+
+function removeStageCharacter(tag: string) {
+  const next = stagedCharacters.value.filter((item) => item.character.tag !== tag)
+  stagedCharacters.value = next
+  if (next.length === 0) {
+    stageOpen.value = false
+  }
+}
+
+function clearStageCharacters() {
+  stagedCharacters.value = []
+  stageOpen.value = false
+}
+
+function updateStagePosition(tag: string, patch: { horizontal?: StageHorizontal; depth?: StageDepth }) {
+  stagedCharacters.value = stagedCharacters.value.map((item) =>
+    item.character.tag === tag
+      ? {
+          ...item,
+          horizontal: patch.horizontal ?? item.horizontal,
+          depth: patch.depth ?? item.depth,
+        }
+      : item,
+  )
+}
+
+function swapStageCharacters(indexA: number, indexB: number) {
+  const list = [...stagedCharacters.value]
+  const a = list[indexA]
+  const b = list[indexB]
+  if (!a || !b) {
+    return
+  }
+  list[indexA] = { ...a, character: b.character }
+  list[indexB] = { ...b, character: a.character }
+  stagedCharacters.value = list
+}
+
+function openStageModal() {
+  if (stagedCharacters.value.length === 0) {
+    status.value = '請先在角色卡片上點選「站位」按鈕（可選 1～3 位）'
+    return
+  }
+  stageOpen.value = true
+}
+
+function applyStagePromptToBasket(assembled: string) {
+  const first = stagedCharacters.value[0]?.character
+  const names = stagedCharacters.value.map((item) => item.character.name).join(' × ')
+  const bundle: PromptBundle = {
+    id: 'multi-character-stage',
+    name: stagedCharacters.value.length >= 2 ? `多角色站位：${names}` : (first?.name || '角色'),
+    tags: [assembled],
+    thumb: first ? (characterDisplaySrc(first) || first.thumbnailUrl) : null,
+    kind: 'characters',
+  }
+  pickedCharacters.value = []
+  pickedBundles.value = [
+    ...pickedBundles.value.filter((item) => item.id !== 'multi-character-stage'),
+    bundle,
+  ]
+  rememberCopy(bundle)
+  drawerKind.value = 'all'
+  stageOpen.value = false
+  drawerOpen.value = true
+  landBadge()
+}
 const artistAltFiles = ref<Record<string, string>>({})
 const artistAltFailed = ref<Record<string, boolean>>({})
-const characterAltFiles = ref<Record<string, string>>({})
-const characterAltFailed = ref<Record<string, boolean>>({})
-const useCharacterAltPreviews = ref(localStorage.getItem(CHARACTER_ALT_STORAGE_KEY) !== 'off')
 const detectedR2Base = ref('')
 let copyTimer = 0
 
@@ -2012,6 +2625,12 @@ function askClearRecent() {
 }
 
 function clearRecentCopies() {
+  const liveKeys = addedMaterials.value
+    .filter((item) => item.id.startsWith('live:'))
+    .map((item) => item.id.slice('live:'.length))
+  for (const key of liveKeys) {
+    removeDrawerItem(key)
+  }
   recentCopies.value = []
   persistRecentCopies()
   recentClearOpen.value = false
@@ -2319,81 +2938,10 @@ function artistCopyThumb(id: string, thumb: string | null | undefined) {
   if (id.startsWith('artist:')) {
     return artistAltUrl(id.slice('artist:'.length)) || null
   }
-  if (id.startsWith('character:')) {
-    const tag = id.slice('character:'.length).split(':', 1)[0] ?? ''
-    if (tag && useCharacterAltPreviews.value && !characterAltFailed.value[tag]) {
-      const alt = characterAltUrl(tag, thumb)
-      if (alt) {
-        return alt
-      }
-    }
-  }
   return thumb ?? null
 }
 
-async function loadCharacterAltPreviews() {
-  try {
-    const response = await fetch('/character-alt-previews.json')
-    if (!response.ok) {
-      return
-    }
-    const data = (await response.json()) as Record<string, string>
-    if (data && typeof data === 'object') {
-      characterAltFiles.value = data
-    }
-  } catch {
-    characterAltFiles.value = {}
-  }
-}
-
-function characterAltFile(tag: string) {
-  return characterAltFiles.value[tag] ?? ''
-}
-
-function characterAltUrl(tag: string, fallbackThumbUrl?: string | null) {
-  const file = characterAltFile(tag)
-  if (!file) {
-    return ''
-  }
-  const encoded = encodeURIComponent(file)
-  const envBase = (import.meta.env.VITE_THUMBS_PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '')
-  if (envBase) {
-    return `${envBase}/characters/alt-previews/${encoded}`
-  }
-  if (!import.meta.env.DEV) {
-    const r2Base = resolveArtistR2Base(fallbackThumbUrl)
-    if (r2Base) {
-      return `${r2Base}/characters/alt-previews/${encoded}`
-    }
-  }
-  return resolveThumbnailUrl(
-    `/api/public/prompt-library/thumbs/characters/alt-previews/${encoded}`,
-  )
-}
-
-function markCharacterAltFailed(tag: string) {
-  if (!tag || characterAltFailed.value[tag]) {
-    return
-  }
-  characterAltFailed.value = { ...characterAltFailed.value, [tag]: true }
-}
-
-function setCharacterAltPreviewMode(enabled: boolean) {
-  useCharacterAltPreviews.value = enabled
-  try {
-    localStorage.setItem(CHARACTER_ALT_STORAGE_KEY, enabled ? 'on' : 'off')
-  } catch {
-    // ignore storage errors
-  }
-}
-
 function characterDisplaySrc(character: { tag: string; thumbnailUrl?: string | null }) {
-  if (useCharacterAltPreviews.value && !characterAltFailed.value[character.tag]) {
-    const alt = characterAltUrl(character.tag, character.thumbnailUrl)
-    if (alt) {
-      return alt
-    }
-  }
   return hasThumbnail(character.thumbnailUrl) ? thumbSrc(character.thumbnailUrl) : ''
 }
 
@@ -2884,19 +3432,61 @@ async function reload() {
         marks.value = {}
       }
     } else if (section.value === 'characters') {
-      applyServerPage(
-        await listCharacters({
-          q: query.value,
-          series: selectedOf('copyright'),
-          hairColors: selectedOf('hair_color'),
-          eyeColors: selectedOf('eye_color'),
-          categoryId: characterGroupId.value ? Number(characterGroupId.value) : undefined,
-          token: token.value ?? undefined,
-          page: page.value,
-          size: pageSize.value,
-        }),
-        'characters',
-      )
+      if (characterGroupId.value === 'fav') {
+        const needle = query.value.trim().toLowerCase()
+        const seriesSelected = new Set(selectedOf('copyright').map((v) => v.toLowerCase()))
+        const hairSelected = selectedOf('hair_color').map((v) => v.toLowerCase().replaceAll('_', ' '))
+        const eyeSelected = selectedOf('eye_color').map((v) => v.toLowerCase().replaceAll('_', ' '))
+        const filtered = favoriteCharacters.value.filter((item) => {
+          if (needle) {
+            const haystack = [
+              item.tag,
+              item.name,
+              item.seriesName,
+              item.seriesTag,
+              item.trigger,
+              ...(item.tags ?? []),
+            ]
+              .join(' ')
+              .toLowerCase()
+            if (!haystack.includes(needle)) {
+              return false
+            }
+          }
+          if (seriesSelected.size > 0 && !seriesSelected.has((item.seriesTag || '').toLowerCase())) {
+            return false
+          }
+          const normalizedTags = (item.tags ?? []).map((t) => t.toLowerCase().replaceAll('_', ' '))
+          if (hairSelected.length > 0 && !hairSelected.some((h) => normalizedTags.includes(h))) {
+            return false
+          }
+          if (eyeSelected.length > 0 && !eyeSelected.some((e) => normalizedTags.includes(e))) {
+            return false
+          }
+          return true
+        })
+        totalElements.value = filtered.length
+        totalPages.value = filtered.length === 0 ? 0 : Math.ceil(filtered.length / pageSize.value)
+        if (totalPages.value > 0 && page.value > totalPages.value) {
+          page.value = totalPages.value
+        }
+        const start = (page.value - 1) * pageSize.value
+        characters.value = filtered.slice(start, start + pageSize.value)
+      } else {
+        applyServerPage(
+          await listCharacters({
+            q: query.value,
+            series: selectedOf('copyright'),
+            hairColors: selectedOf('hair_color'),
+            eyeColors: selectedOf('eye_color'),
+            categoryId: characterGroupId.value ? Number(characterGroupId.value) : undefined,
+            token: token.value ?? undefined,
+            page: page.value,
+            size: pageSize.value,
+          }),
+          'characters',
+        )
+      }
       if (token.value) {
         void refreshCharacterMarks()
       } else {
@@ -3359,7 +3949,9 @@ function scrollChips(event: WheelEvent) {
           </template>
           <template v-else-if="section === 'characters'">
             <p>作品群組</p>
-            <button type="button" :class="{ on: !characterGroupId }" @click="pickCharacterGroup('')">全部</button>
+            <button type="button" :class="{ on: characterGroupId === 'fav' }" @click="pickCharacterGroup('fav')">
+              {{ favoriteCharacters.length ? `收藏 (${favoriteCharacters.length})` : '收藏' }}
+            </button>
             <button
               v-for="category in characterCategories"
               :key="category.id"
@@ -3403,6 +3995,36 @@ function scrollChips(event: WheelEvent) {
     ></button>
     <aside v-if="section !== 'draw' && !catalogSection" id="library-rail" class="rail" aria-label="篩選" :inert="!railOpen">
       <div v-if="section === 'characters'" class="rail-filters">
+        <section class="facet">
+          <button type="button" class="facet-head" @click="toggleFacetGroup('groups')">
+            <span>作品群組</span>
+            <span class="facet-meta">
+              <span v-if="characterGroupId" class="facet-badge">1</span>
+              <span>{{ openFacets.groups ? '▴' : '▾' }}</span>
+            </span>
+          </button>
+          <div v-show="openFacets.groups" class="facet-body">
+            <div class="facet-list">
+              <button type="button" class="facet-option" :class="{ on: characterGroupId === 'fav' }" @click="setCharacterGroup('fav')">
+                <span aria-hidden="true" style="display:grid;place-items:center;font-size:14px;line-height:1;">♥</span>
+                <span class="facet-name">收藏</span>
+                <span v-if="favoriteCharacters.length" class="facet-count">{{ favoriteCharacters.length }}</span>
+              </button>
+              <button
+                v-for="category in characterCategories"
+                :key="category.id"
+                type="button"
+                class="facet-option"
+                :class="{ on: characterGroupId === String(category.id) }"
+                @click="setCharacterGroup(String(category.id))"
+              >
+                <i class="chip-dot" :style="{ background: category.color }"></i>
+                <span class="facet-name">{{ category.name }}</span>
+                <span class="facet-count">{{ category.artistCount }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
         <section v-for="group in facetGroups" :key="group.id" class="facet">
           <button type="button" class="facet-head" @click="toggleFacetGroup(group.id)">
             <span>{{ group.label }}</span>
@@ -3434,34 +4056,6 @@ function scrollChips(event: WheelEvent) {
                 <span class="facet-name" :title="option.label">{{ option.label }}</span>
                 <span class="facet-count">{{ formatCount(option.count) }}</span>
               </label>
-            </div>
-          </div>
-        </section>
-        <section class="facet">
-          <button type="button" class="facet-head" @click="toggleFacetGroup('groups')">
-            <span>作品群組</span>
-            <span class="facet-meta">
-              <span v-if="characterGroupId" class="facet-badge">1</span>
-              <span>{{ openFacets.groups ? '▴' : '▾' }}</span>
-            </span>
-          </button>
-          <div v-show="openFacets.groups" class="facet-body">
-            <div class="facet-list">
-              <button type="button" class="facet-option" :class="{ on: !characterGroupId }" @click="setCharacterGroup('')">
-                <span class="facet-name">All</span>
-              </button>
-              <button
-                v-for="category in characterCategories"
-                :key="category.id"
-                type="button"
-                class="facet-option"
-                :class="{ on: characterGroupId === String(category.id) }"
-                @click="setCharacterGroup(String(category.id))"
-              >
-                <i class="chip-dot" :style="{ background: category.color }"></i>
-                <span class="facet-name">{{ category.name }}</span>
-                <span class="facet-count">{{ category.artistCount }}</span>
-              </button>
             </div>
           </div>
         </section>
@@ -3591,22 +4185,6 @@ function scrollChips(event: WheelEvent) {
           </div>
         </template>
         <template v-if="section === 'characters'">
-          <div class="page-tools">
-            <button
-              type="button"
-              :class="{ on: useCharacterAltPreviews }"
-              @click="setCharacterAltPreviewMode(true)"
-            >
-              自製縮圖
-            </button>
-            <button
-              type="button"
-              :class="{ on: !useCharacterAltPreviews }"
-              @click="setCharacterAltPreviewMode(false)"
-            >
-              原始縮圖
-            </button>
-          </div>
           <div class="active-chips">
             <button
               v-for="chip in activeFacetChips"
@@ -3669,6 +4247,44 @@ function scrollChips(event: WheelEvent) {
               {{ size }}
             </button>
           </div>
+          <div v-if="section === 'artists'" class="compare-toolbar">
+            <button
+              type="button"
+              class="compare-launch"
+              :class="{ ready: compareArtists.length > 0 }"
+              @click="openCompareModal"
+            >
+              比較畫師 ({{ compareArtists.length }}/{{ COMPARE_ARTISTS_MAX }})
+            </button>
+            <button
+              v-if="compareArtists.length > 0"
+              type="button"
+              class="compare-clear"
+              aria-label="清空比較清單"
+              @click="clearCompareArtists"
+            >
+              ×
+            </button>
+          </div>
+          <div v-if="section === 'characters'" class="compare-toolbar">
+            <button
+              type="button"
+              class="compare-launch"
+              :class="{ ready: stagedCharacters.length > 0 }"
+              @click="openStageModal"
+            >
+              多角色站位 ({{ stagedCharacters.length }}/{{ STAGE_CHARACTERS_MAX }})
+            </button>
+            <button
+              v-if="stagedCharacters.length > 0"
+              type="button"
+              class="compare-clear"
+              aria-label="清空多角色站位"
+              @click="clearStageCharacters"
+            >
+              ×
+            </button>
+          </div>
           <WorksPager
             :current-page="page"
             :total-pages="totalPages"
@@ -3686,13 +4302,14 @@ function scrollChips(event: WheelEvent) {
         <p v-else-if="loading" class="empty">正在讀取圖庫…</p>
         <p v-else-if="catalogEmpty && (section === 'artists' || section === 'characters')" class="empty solo">{{ emptyCatalogText }}</p>
 
-        <div v-else-if="section === 'artists'" class="masonry">
+        <div v-else-if="section === 'artists'" class="masonry artists">
           <article
             v-for="artist in artists"
             :key="artist.tag"
             class="card"
             :class="{
               picked: artistSelected(artist.tag),
+              comparing: compareIndex(artist.tag) > 0,
               'no-thumb': !artistDisplaySrc(artist),
             }"
           >
@@ -3700,17 +4317,27 @@ function scrollChips(event: WheelEvent) {
               <LibraryThumb
                 :src="artistDisplaySrc(artist)"
                 :alt="artist.name"
+                :subtitle="artist.name"
                 @error="markArtistAltFailed(artist.tag)"
-              >
-                <div class="placeholder">
-                  <strong>{{ artist.name }}</strong>
-                  <span>{{ (artist.count ?? 0).toLocaleString() }} 張</span>
-                </div>
-              </LibraryThumb>
+              />
               <span v-if="artist.tier" class="tier">T{{ artist.tier }}</span>
               <button class="ov-full edge lower" type="button" aria-label="預覽" @click.stop="openArtistPreview(artist)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                </svg>
+              </button>
+              <button
+                class="compare-toggle"
+                type="button"
+                :class="{ on: compareIndex(artist.tag) > 0 }"
+                :aria-pressed="compareIndex(artist.tag) > 0"
+                :aria-label="compareIndex(artist.tag) > 0 ? '取消比較' : '加入比較'"
+                :title="compareIndex(artist.tag) > 0 ? '取消比較' : '加入比較（最多 4 位）'"
+                @click.stop="toggleCompareArtist(artist)"
+              >
+                <span v-if="compareIndex(artist.tag) > 0">{{ compareIndex(artist.tag) }}</span>
+                <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 16l-4-4 4-4M17 8l4 4-4 4M3 12h18" />
                 </svg>
               </button>
               <button
@@ -3758,28 +4385,18 @@ function scrollChips(event: WheelEvent) {
             v-for="character in characters"
             :key="character.tag"
             class="card"
-            :class="{ picked: characterJoined(character.tag), 'no-thumb': !characterDisplaySrc(character) }"
+            :class="{
+              picked: characterJoined(character.tag),
+              comparing: stageIndex(character.tag) > 0,
+              'no-thumb': !characterDisplaySrc(character),
+            }"
           >
             <div class="frame">
               <LibraryThumb
                 :src="characterDisplaySrc(character)"
                 :alt="character.name"
-                @error="markCharacterAltFailed(character.tag)"
-              >
-                <div class="placeholder">
-                  <strong>{{ character.name }}</strong>
-                  <span>{{ character.seriesName || character.seriesTag }}</span>
-                  <span>{{ (character.count ?? 0).toLocaleString() }} 張</span>
-                  <div class="placeholder-actions">
-                    <button type="button" @click.stop="copyCharacterText(character, 'trigger', $event)">
-                      {{ characterButtonLabel(character.tag, 'trigger', '複製 Trigger') }}
-                    </button>
-                    <button type="button" @click.stop="copyCharacterText(character, 'all', $event)">
-                      {{ characterButtonLabel(character.tag, 'all', '複製 Trigger + tags') }}
-                    </button>
-                  </div>
-                </div>
-              </LibraryThumb>
+                :subtitle="character.name"
+              />
               <div class="card-overlay">
                 <p class="ov-label">TRIGGER</p>
                 <p class="ov-trigger">{{ character.trigger || character.tag.replaceAll('_', ' ') }}</p>
@@ -3832,6 +4449,22 @@ function scrollChips(event: WheelEvent) {
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                 </svg>
               </button>
+              <button
+                class="compare-toggle"
+                :class="{ on: stageIndex(character.tag) > 0, compact: !isLoggedIn }"
+                type="button"
+                :aria-pressed="stageIndex(character.tag) > 0"
+                :aria-label="stageIndex(character.tag) > 0 ? '移出多角色站位' : '加入多角色站位'"
+                :title="stageIndex(character.tag) > 0 ? '移出多角色站位' : '加入多角色站位（最多 3 位）'"
+                @click.stop="toggleStageCharacter(character)"
+              >
+                <span v-if="stageIndex(character.tag) > 0">{{ stageIndex(character.tag) }}</span>
+                <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="9" cy="8" r="3" />
+                  <circle cx="16.5" cy="9" r="2.5" />
+                  <path d="M3.5 19a5.5 5.5 0 0 1 11 0M14.5 19a4.5 4.5 0 0 1 6.5-3.5" />
+                </svg>
+              </button>
             </div>
             <div class="meta cast-meta">
               <div>
@@ -3869,12 +4502,8 @@ function scrollChips(event: WheelEvent) {
               <LibraryThumb
                 :src="hasThumbnail(tag.previewUrl) ? thumbSrc(tag.previewUrl) : ''"
                 :alt="tag.tagEn.replaceAll('_', ' ')"
-              >
-                <div class="placeholder">
-                  <strong>{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
-                  <span>{{ tag.labelZh }}</span>
-                </div>
-              </LibraryThumb>
+                :subtitle="tag.labelZh || tag.tagEn.replaceAll('_', ' ')"
+              />
               <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openLensPreview(tag)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -3931,12 +4560,8 @@ function scrollChips(event: WheelEvent) {
               <LibraryThumb
                 :src="hasThumbnail(tag.previewUrl) ? thumbSrc(tag.previewUrl) : ''"
                 :alt="tag.tagEn.replaceAll('_', ' ')"
-              >
-                <div class="placeholder">
-                  <strong>{{ tag.tagEn.replaceAll('_', ' ') }}</strong>
-                  <span>{{ tag.labelZh }}</span>
-                </div>
-              </LibraryThumb>
+                :subtitle="tag.labelZh || tag.tagEn.replaceAll('_', ' ')"
+              />
               <button class="ov-full edge lower" type="button" aria-label="原圖" @click.stop="openLensPreview(tag)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -4158,7 +4783,14 @@ function scrollChips(event: WheelEvent) {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6" /></svg>
             </button>
           </div>
-          <p ref="tagLine" class="tag-line">
+          <div
+            v-if="drawerMultiStageActive && (drawerKind === 'all' || drawerKind === 'characters')"
+            class="drawer-stage-banner"
+          >
+            <span class="drawer-stage-pill">多角色站位</span>
+            <code class="drawer-stage-header">{{ drawerStageSummary.headerLine }}</code>
+          </div>
+          <p ref="tagLine" class="tag-line" :class="{ 'multi-stage': drawerMultiStageActive }">
             <span
               v-for="(item, index) in activePhrases"
               :key="item.key"
@@ -4168,9 +4800,13 @@ function scrollChips(event: WheelEvent) {
               @pointerdown="onPhrasePointerDown($event, item.key)"
             >
               <span class="hash-row">
-                <span class="hash" :class="`kind-${item.group}`">{{ phrasePreview(item) }}<template v-if="index < activePhrases.length - 1">, </template></span>
+                <span class="hash" :class="`kind-${item.group}`">{{ phraseDisplayText(item) }}<template v-if="index < activePhrases.length - 1 && !(drawerMultiStageActive && drawerStageSummary.byKey[item.key])">, </template></span>
               </span>
-              <small :class="`kind-${item.group}`"><template v-if="drawerKind === 'all'">{{ item.kindLabel }} · </template>{{ phraseCountLabel(item.count) }}</small>
+              <small :class="`kind-${item.group}`">
+                <template v-if="drawerKind === 'all'">{{ item.kindLabel }} · </template>
+                <template v-if="drawerMultiStageActive && drawerStageSummary.badgeByKey[item.key]">站位 {{ drawerStageSummary.badgeByKey[item.key] }} · </template>
+                {{ phraseCountLabel(item.count) }}
+              </small>
             </span>
             <i v-if="dragCaret" class="drag-caret" :style="{ left: `${dragCaret.x}px`, top: `${dragCaret.y}px`, height: `${dragCaret.h}px` }" />
           </p>
@@ -4190,6 +4826,35 @@ function scrollChips(event: WheelEvent) {
                 </div>
                 <button type="button" class="tune-clear" @click="clearPhraseWeight(selectedPhrase.key)">清除權重</button>
               </div>
+              <div
+                v-if="drawerMultiStageActive && selectedPhrase.group === 'characters' && !selectedPhrase.muted && selectedPhrase.key !== 'bundle:multi-character-stage'"
+                class="tune-stage"
+              >
+                <div class="tune-stage-row">
+                  <span>水平</span>
+                  <div class="tune-stage-pills">
+                    <button
+                      v-for="opt in ([['left', '左'], ['center', '中'], ['right', '右']] as const)"
+                      :key="opt[0]"
+                      type="button"
+                      :class="{ on: drawerCharPosition(selectedPhrase.key, Math.max(0, drawerCharacterItems.findIndex((i) => i.key === selectedPhrase?.key)), drawerCharacterItems.length).horizontal === opt[0] }"
+                      @click="setDrawerCharPosition(selectedPhrase.key, { horizontal: opt[0] })"
+                    >{{ opt[1] }}</button>
+                  </div>
+                </div>
+                <div class="tune-stage-row">
+                  <span>景深</span>
+                  <div class="tune-stage-pills">
+                    <button
+                      v-for="opt in ([['foreground', '前'], ['normal', '預設'], ['background', '後']] as const)"
+                      :key="opt[0]"
+                      type="button"
+                      :class="{ on: drawerCharPosition(selectedPhrase.key, Math.max(0, drawerCharacterItems.findIndex((i) => i.key === selectedPhrase?.key)), drawerCharacterItems.length).depth === opt[0] }"
+                      @click="setDrawerCharPosition(selectedPhrase.key, { depth: opt[0] })"
+                    >{{ opt[1] }}</button>
+                  </div>
+                </div>
+              </div>
               <div class="tune-actions">
                 <button type="button" :class="{ on: selectedPhrase.muted }" :aria-pressed="selectedPhrase.muted" @click="setPhraseMuted(selectedPhrase.key, !selectedPhrase.muted)">禁用</button>
                 <button type="button" @click="removeDrawerItem(selectedPhrase.key)">刪除</button>
@@ -4205,25 +4870,33 @@ function scrollChips(event: WheelEvent) {
           <button type="button" :class="{ on: materialTab === 'recent' }" @click="materialTab = 'recent'">
             最近複製 <em>{{ addedMaterials.length }}</em>
           </button>
-          <button type="button" :class="{ on: materialTab === 'saved' }" @click="materialTab = 'saved'">收藏</button>
+          <button type="button" :class="{ on: materialTab === 'saved' }" @click="openSavedModal">
+            收藏 <em>{{ savedModalData.items.length }}</em>
+          </button>
           <button
             v-if="canClearRecent"
             class="materials-clear"
             type="button"
             @click="askClearRecent"
           >清除</button>
+          <button
+            v-else-if="materialTab === 'saved'"
+            class="materials-clear"
+            type="button"
+            @click="openSavedModal"
+          >開啟收藏庫</button>
         </div>
         <p v-if="!materialChips.length" class="materials-empty">
           {{ materialTab === 'recent' ? '還沒有複製過的提示詞。' : '還沒有收藏。' }}
         </p>
         <div v-else class="material-grid">
           <div v-for="item in materialChips" :key="item.id" class="material-chip" :class="{ joined: item.joined }">
-            <button type="button" class="material-main" @click="useMaterial(item.id, $event)">
+            <button type="button" class="material-main" @click="item.id.startsWith('fav-cat:') ? onSavedModalSelect(savedModalData.items.find((s) => s.id === item.id)!, $event) : useMaterial(item.id, $event)">
               <img v-if="hasThumbnail(item.thumb)" :src="thumbSrc(item.thumb)" alt="" />
               <span v-else class="material-fallback"></span>
               {{ item.name }}
             </button>
-            <button type="button" class="material-remove" aria-label="移除" @click="removeMaterial(item.id)">×</button>
+            <button type="button" class="material-remove" aria-label="移除" @click="item.id.startsWith('fav-cat:') ? onSavedModalRemoveFavorite(savedModalData.items.find((s) => s.id === item.id)!) : removeMaterial(item.id)">×</button>
           </div>
         </div>
       </section>
@@ -4239,10 +4912,23 @@ function scrollChips(event: WheelEvent) {
           @click="syntaxMode = mode.id"
         >{{ mode.label }}</button>
       </div>
-      <PixaiGeneratePanel v-if="isAdmin" :prompt="promptText" :disabled="!promptText" />
-      <p v-if="isAdmin" class="pixai-studio-link">
-        <RouterLink to="/admin/pixai">送到生圖工作台</RouterLink>
-      </p>
+      <div v-if="isAdmin" class="drawer-pixai-actions">
+        <PixaiGeneratePanel :prompt="promptText" :disabled="!promptText" />
+        <RouterLink
+          class="pixai-studio-btn"
+          :to="{ path: '/admin/pixai', query: { from: 'basket' } }"
+          @click="writeBasketPrompt(promptText)"
+        >
+          <span class="pixai-studio-btn-label">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="14" rx="2.5" />
+              <path d="M8 20h8M12 18v2" />
+            </svg>
+            <span>送到生圖工作台</span>
+          </span>
+          <span class="pixai-studio-arrow" aria-hidden="true">→</span>
+        </RouterLink>
+      </div>
       <footer class="copy-foot">
         <button
           class="copy-icon"
@@ -4311,25 +4997,15 @@ function scrollChips(event: WheelEvent) {
           v-if="characterDisplaySrc(previewCharacter)"
           :src="characterDisplaySrc(previewCharacter)"
           :alt="previewCharacter.name"
-          @error="markCharacterAltFailed(previewCharacter.tag)"
         />
-        <div v-else class="placeholder preview-placeholder">
-          <strong>{{ previewCharacter.name }}</strong>
-          <span>{{ previewCharacter.seriesName || previewCharacter.seriesTag }}</span>
-          <span>{{ (previewCharacter.count ?? 0).toLocaleString() }} 張</span>
+        <div v-else class="preview-placeholder">
+          <LibraryThumb src="" :alt="previewCharacter.name" :subtitle="previewCharacter.name" />
         </div>
         <figcaption>
           <strong>{{ previewCharacter.name }}</strong>
           <span>{{ previewCharacter.seriesName || previewCharacter.tag }}</span>
         </figcaption>
         <div class="preview-actions">
-          <button
-            v-if="characterAltFile(previewCharacter.tag)"
-            type="button"
-            @click="setCharacterAltPreviewMode(!useCharacterAltPreviews)"
-          >
-            {{ useCharacterAltPreviews ? '切換原始縮圖' : '切換自製縮圖' }}
-          </button>
           <button type="button" @click="copyCharacterText(previewCharacter, 'trigger', $event)">
             {{ characterButtonLabel(previewCharacter.tag, 'trigger', '複製 Trigger') }}
           </button>
@@ -4354,9 +5030,8 @@ function scrollChips(event: WheelEvent) {
               :alt="previewArtist.name"
               @error="markArtistAltFailed(previewArtist.tag)"
             />
-            <div v-else class="placeholder preview-placeholder">
-              <strong>{{ previewArtist.name }}</strong>
-              <span>{{ (previewArtist.count ?? 0).toLocaleString() }} 張</span>
+            <div v-else class="preview-placeholder">
+              <LibraryThumb src="" :alt="previewArtist.name" :subtitle="previewArtist.name" />
             </div>
             <span class="preview-side-label">畫師</span>
           </div>
@@ -4376,9 +5051,8 @@ function scrollChips(event: WheelEvent) {
       </figure>
       <figure v-else-if="previewLens" class="preview" role="dialog" aria-modal="true" :aria-label="lensPromptText(previewLens)">
         <img v-if="hasThumbnail(previewLens.previewUrl)" :src="thumbSrc(previewLens.previewUrl)" :alt="lensPromptText(previewLens)" />
-        <div v-else class="placeholder preview-placeholder">
-          <strong>{{ lensPromptText(previewLens) }}</strong>
-          <span>{{ previewLens.labelZh }}</span>
+        <div v-else class="preview-placeholder">
+          <LibraryThumb src="" :alt="lensPromptText(previewLens)" :subtitle="previewLens.labelZh || lensPromptText(previewLens)" />
         </div>
         <figcaption>
           <strong>{{ lensPromptText(previewLens) }}</strong>
@@ -4400,6 +5074,67 @@ function scrollChips(event: WheelEvent) {
         </div>
       </figure>
     </div>
+
+    <div v-if="section === 'artists' && compareArtists.length > 0 && !compareOpen" class="compare-fab">
+      <button type="button" class="compare-fab-main" @click="openCompareModal">
+        比較畫師 ({{ compareArtists.length }}/{{ COMPARE_ARTISTS_MAX }})
+      </button>
+      <button type="button" class="compare-fab-clear" aria-label="清空比較" @click="clearCompareArtists">
+        ×
+      </button>
+    </div>
+
+    <div v-if="section === 'characters' && stagedCharacters.length > 0 && !stageOpen" class="compare-fab">
+      <button type="button" class="compare-fab-main" @click="openStageModal">
+        多角色站位 ({{ stagedCharacters.length }}/{{ STAGE_CHARACTERS_MAX }})
+      </button>
+      <button type="button" class="compare-fab-clear" aria-label="清空多角色站位" @click="clearStageCharacters">
+        ×
+      </button>
+    </div>
+
+    <SavedMaterialsModal
+      v-if="savedModalOpen"
+      :items="savedModalData.items"
+      :tabs="savedModalData.tabs"
+      :folders="savedModalData.folders"
+      :picked="savedPickedSummary"
+      :loading="savedLoading"
+      @close="savedModalOpen = false"
+      @select="onSavedModalSelect"
+      @remove-favorite="onSavedModalRemoveFavorite"
+      @remove-picked="removeDrawerItem"
+    />
+
+    <MultiCharacterStageModal
+      v-if="stageOpen && stagedCharacters.length > 0"
+      :slots="stagedCharacters"
+      :get-thumb-src="characterDisplaySrc"
+      @close="stageOpen = false"
+      @clear="clearStageCharacters"
+      @remove="removeStageCharacter"
+      @update-position="updateStagePosition"
+      @swap="swapStageCharacters"
+      @apply-to-basket="applyStagePromptToBasket"
+    />
+
+    <ArtistCompareModal
+      v-if="compareOpen && compareArtists.length > 0"
+      :artists="compareArtists"
+      :get-primary-src="artistDisplaySrc"
+      :get-secondary-src="(artist) => thumbSrc(artist.thumbnailUrl)"
+      :is-selected="artistSelected"
+      :is-favorite="(tag) => markOf(tag).favorite"
+      :copied-key="copiedKey"
+      @close="compareOpen = false"
+      @clear="clearCompareArtists"
+      @remove="removeCompareArtist"
+      @copy="copyArtistPrompt"
+      @toggle="toggleArtist"
+      @favorite="onFavorite"
+      @add-all="addAllCompareArtists"
+      @image-error="markArtistAltFailed"
+    />
 
     <div v-if="lensConsentOpen" class="sheet" @click.self="lensConsentOpen = false">
       <div class="dialog lens-guard" role="dialog" aria-modal="true" aria-labelledby="lens-guard-title">
@@ -4426,7 +5161,7 @@ function scrollChips(event: WheelEvent) {
     <div v-if="recentClearOpen" class="sheet" @click.self="recentClearOpen = false">
       <div class="dialog recent-clear" role="dialog" aria-modal="true" aria-labelledby="recent-clear-title">
         <h2 id="recent-clear-title">清除最近複製</h2>
-        <p>這會清掉最近複製紀錄。目前已加入 Prompt 的項目會保留。</p>
+        <p>這會清除「最近複製」中的所有 tag（包含目前已加入 Prompt 的項目）。</p>
         <div class="row">
           <button type="button" @click="recentClearOpen = false">取消</button>
           <button class="copy" type="button" @click="clearRecentCopies">清除</button>
@@ -5345,6 +6080,17 @@ function scrollChips(event: WheelEvent) {
   font-size: 15px;
 }
 
+.masonry.characters .card:hover .thumb-fallback,
+.masonry.characters .card:focus-within .thumb-fallback {
+  opacity: 0.18;
+  transition: opacity 0.16s ease;
+}
+
+.card.no-thumb .card-overlay,
+.frame:has(.thumb-fallback) .card-overlay {
+  background: linear-gradient(to bottom, rgba(24, 22, 20, 0.72), rgba(24, 22, 20, 0.88));
+}
+
 .card.no-thumb .artist-actions,
 .frame:has(.thumb-fallback) .artist-actions {
   opacity: 1;
@@ -5369,6 +6115,11 @@ function scrollChips(event: WheelEvent) {
 
 .masonry.characters {
   gap: 8px 16px;
+}
+
+.masonry.artists .frame,
+.masonry.characters .frame {
+  aspect-ratio: 9 / 16;
 }
 
 .card-overlay {
@@ -5403,6 +6154,154 @@ function scrollChips(event: WheelEvent) {
 .card:hover .ov-full.edge,
 .card:focus-within .ov-full.edge {
   opacity: 1;
+}
+
+.card.comparing {
+  outline: 2px solid #e5b96b;
+  outline-offset: 2px;
+}
+
+.compare-toggle {
+  position: absolute;
+  top: 104px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.35);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.compare-toggle.compact {
+  top: 72px;
+}
+
+.compare-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card:hover .compare-toggle,
+.card:focus-within .compare-toggle,
+.compare-toggle.on {
+  opacity: 1;
+}
+
+.compare-toggle:hover {
+  background: #fff;
+  color: #111;
+}
+
+.compare-toggle:hover svg {
+  stroke: #111;
+}
+
+.compare-toggle.on {
+  border-color: #d29f46;
+  background: #e5b96b;
+  color: #1e2420;
+}
+
+.compare-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.compare-launch {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid #d6c4a8;
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #4b4339;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.compare-launch:hover {
+  background: #f4ead9;
+}
+
+.compare-launch.ready {
+  border-color: #d29f46;
+  background: #e5b96b;
+  color: #1e2420;
+}
+
+.compare-clear {
+  width: 26px;
+  height: 26px;
+  border: 1px solid #d6c4a8;
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #5b5347;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.compare-fab {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 26;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid #d29f46;
+  border-radius: 999px;
+  background: #fff8ee;
+  box-shadow: 0 12px 32px rgba(24, 24, 20, 0.22);
+}
+
+.compare-fab-main {
+  height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #e5b96b;
+  color: #1e2420;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.compare-fab-main:hover {
+  background: #d9aa56;
+}
+
+.compare-fab-clear {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #5b5347;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.compare-fab-clear:hover {
+  background: #efe5d5;
 }
 
 .artist-actions {
@@ -6391,7 +7290,7 @@ function scrollChips(event: WheelEvent) {
 .pick-preview img {
   display: block;
   width: 100%;
-  aspect-ratio: 297 / 445;
+  aspect-ratio: 9 / 16;
   object-fit: cover;
   object-position: top center;
   border-radius: 12px;
@@ -6883,12 +7782,131 @@ function scrollChips(event: WheelEvent) {
   font: inherit;
 }
 
-.pixai-studio-link {
-  margin: 0.55rem 0 0;
+.drawer-pixai-actions {
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px 0;
 }
 
-.pixai-studio-link a {
-  color: var(--color-accent);
+.drawer-stage-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(210, 159, 70, 0.45);
+  border-radius: 10px;
+  background: #fbf0d8;
+}
+
+.drawer-stage-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e5b96b;
+  color: #1e2420;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.drawer-stage-header {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5b3b75;
+}
+
+.tune-stage {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 4px;
+  border-top: 1px solid rgba(30, 36, 32, 0.1);
+}
+
+.tune-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.tune-stage-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.tune-stage-pills button {
+  min-width: 38px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(138, 114, 78, 0.32);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: var(--ink-dark);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tune-stage-pills button.on {
+  border-color: #c9963d;
+  background: #e5b96b;
+  font-weight: 700;
+}
+
+.pixai-studio-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 14px;
+  box-sizing: border-box;
+  border: 1px solid rgba(138, 114, 78, 0.34);
+  border-radius: 12px;
+  background: #fffdf8;
+  color: var(--ink-dark);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.pixai-studio-btn:hover {
+  border-color: #c9963d;
+  background: #fbf0d8;
+  transform: translateY(-1px);
+}
+
+.pixai-studio-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pixai-studio-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: #8c6a32;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pixai-studio-arrow {
+  color: #8c6a32;
+  font-size: 14px;
+  transition: transform 140ms ease;
+}
+
+.pixai-studio-btn:hover .pixai-studio-arrow {
+  transform: translateX(3px);
 }
 
 .drawer footer.copy-foot {
@@ -6897,7 +7915,7 @@ function scrollChips(event: WheelEvent) {
 }
 
 .drawer .pixai-panel {
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .copy-slip {

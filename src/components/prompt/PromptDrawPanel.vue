@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { drawPrompt, type DrawResult, type DrawSlot } from '@/api/promptLibraryApi'
 import PixaiGeneratePanel from '@/components/prompt/PixaiGeneratePanel.vue'
 import { useAuth } from '@/composables/useAuth'
+import { writeBasketPrompt } from '@/lib/pixaiStudioMemory'
 
 const CORE_SLOTS = [
   { id: 'character_count', label: '人數' },
@@ -621,6 +623,14 @@ onUnmounted(() => {
           <button class="ghost" type="button" :disabled="!assembled" @click="sendToBasket">全部送入 Prompt 籃</button>
         </div>
         <PixaiGeneratePanel ref="pixaiPanel" :prompt="assembled" :disabled="!assembled" />
+        <p v-if="isAdmin && assembled" class="draw-studio-link">
+          <RouterLink
+            :to="{ path: '/admin/pixai', query: { from: 'basket' } }"
+            @click="writeBasketPrompt(assembled)"
+          >
+            將整串 Prompt 送到生圖工作台 →
+          </RouterLink>
+        </p>
       </aside>
 
       <div class="grid">

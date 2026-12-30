@@ -36,6 +36,13 @@ const loading = ref(false)
 const error = ref('')
 const copiedKey = ref('')
 const preview = ref<LensTag | null>(null)
+const COMPOUND_EXPRESSION_GROUP = '精選複合表情'
+const COMPOUND_EXPRESSION_ORIGIN_URL = '/files/catalog-previews/expression/compound-origin.webp'
+const previewCompareOrigin = computed(() => (
+  props.categoryType === 'expression' && preview.value?.group === COMPOUND_EXPRESSION_GROUP
+    ? resolveThumbnailUrl(COMPOUND_EXPRESSION_ORIGIN_URL)
+    : ''
+))
 const consentOpen = ref(false)
 const menuTag = ref('')
 const menuPos = ref({ top: 0, left: 0 })
@@ -126,7 +133,7 @@ const visible = computed(() => {
       if (folderId && !inFolder(tag.tagEn, folderId)) {
         return false
       }
-      if ((tag.popularity ?? 0) < minPopularity.value) {
+      if (tag.group !== '精選複合表情' && (tag.popularity ?? 0) < minPopularity.value) {
         return false
       }
       if (!needle) {
@@ -143,7 +150,7 @@ const groupCounts = computed(() => {
     id: group.group,
     label: group.group,
     count: group.tags.filter((tag) => {
-      if ((tag.popularity ?? 0) < minPopularity.value) {
+      if (tag.group !== '精選複合表情' && (tag.popularity ?? 0) < minPopularity.value) {
         return false
       }
       if (!needle) {
@@ -591,11 +598,11 @@ defineExpose({
           :class="{ picked: selected(tag), 'no-thumb': !hasThumb(tag.previewUrl) }"
         >
           <div class="frame">
-            <LibraryThumb :src="hasThumb(tag.previewUrl) ? resolveThumbnailUrl(tag.previewUrl) : ''" :alt="promptText(tag)">
-              <div class="placeholder">
-                <strong>{{ tag.labelZh }}</strong>
-              </div>
-            </LibraryThumb>
+            <LibraryThumb
+              :src="hasThumb(tag.previewUrl) ? resolveThumbnailUrl(tag.previewUrl) : ''"
+              :alt="promptText(tag)"
+              :subtitle="tag.labelZh || promptText(tag)"
+            />
             <button class="ov-full edge lower" type="button" aria-label="預覽" @click.stop="preview = tag">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
             </button>
@@ -628,7 +635,7 @@ defineExpose({
           <div class="meta">
             <div>
               <strong :title="tag.tagEn">{{ promptText(tag) }}</strong>
-              <span>{{ tag.labelZh }} · {{ (tag.popularity ?? 0).toLocaleString() }}</span>
+              <span>{{ tag.labelZh }}<template v-if="(tag.popularity ?? 0) > 0"> · {{ (tag.popularity ?? 0).toLocaleString() }}</template></span>
             </div>
           </div>
         </article>
@@ -648,17 +655,40 @@ defineExpose({
     </div>
 
     <div v-if="preview" class="sheet" @click.self="preview = null">
-      <figure class="preview">
+      <figure class="preview" :class="{ compare: Boolean(previewCompareOrigin) }">
+        <div v-if="previewCompareOrigin" class="preview-compare">
+          <div class="compare-pane">
+            <span class="compare-badge">原圖</span>
+            <img
+              :src="previewCompareOrigin"
+              alt="原圖基準"
+              loading="lazy"
+              decoding="async"
+            >
+          </div>
+          <div class="compare-pane">
+            <span class="compare-badge is-after">套用後</span>
+            <img
+              v-if="hasThumb(preview.previewUrl)"
+              :src="resolveThumbnailUrl(preview.previewUrl)"
+              :alt="promptText(preview)"
+              loading="lazy"
+              decoding="async"
+            >
+            <div v-else class="preview-ph">
+              <LibraryThumb src="" :alt="promptText(preview)" :subtitle="preview.labelZh || promptText(preview)" />
+            </div>
+          </div>
+        </div>
         <img
-          v-if="hasThumb(preview.previewUrl)"
+          v-else-if="hasThumb(preview.previewUrl)"
           :src="resolveThumbnailUrl(preview.previewUrl)"
           :alt="promptText(preview)"
           loading="lazy"
           decoding="async"
         >
-        <div v-else class="placeholder preview-ph">
-          <strong>{{ preview.labelZh }}</strong>
-          <span>{{ promptText(preview) }}</span>
+        <div v-else class="preview-ph">
+          <LibraryThumb src="" :alt="promptText(preview)" :subtitle="preview.labelZh || promptText(preview)" />
         </div>
         <figcaption>
           <strong>{{ promptText(preview) }}</strong>
@@ -1325,12 +1355,60 @@ defineExpose({
   color: #111827;
 }
 
+.preview.compare {
+  width: min(860px, calc(100vw - 32px));
+}
+
+.preview-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.compare-pane {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #efe6d6;
+}
+
+.compare-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.72);
+  color: #fff8ee;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.compare-badge.is-after {
+  background: rgba(124, 108, 246, 0.88);
+}
+
 .preview img {
+  display: block;
   width: 100%;
   max-height: 70vh;
   object-fit: contain;
   object-position: top center;
   background: #efe6d6;
+}
+
+.preview figcaption {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.preview figcaption span {
+  color: #5b5347;
+  font-size: 14px;
 }
 
 .dialog h2 {

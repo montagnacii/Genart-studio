@@ -24,11 +24,17 @@ defineExpose({ startGenerate, generating })
   <section v-if="isAdmin" class="pixai-panel">
     <button
       class="pixai-generate"
+      :class="{ generating }"
       type="button"
       :disabled="!canGenerate"
       @click="startGenerate"
     >
-      {{ generating ? (statusText || '生成中…') : '使用 PixAI 直接生成' }}
+      <svg v-if="!generating" class="pixai-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+        <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" />
+      </svg>
+      <span v-else class="pixai-spinner" aria-hidden="true"></span>
+      <span>{{ generating ? (statusText || '生成中…') : '使用 PixAI 直接生成' }}</span>
     </button>
     <p v-if="statusText && generating" class="pixai-status">{{ statusText }}</p>
     <p v-if="paidQuota != null" class="pixai-status">這次花用 {{ paidQuota }} 點</p>
@@ -55,26 +61,78 @@ defineExpose({ startGenerate, generating })
 }
 
 .pixai-generate {
-  border: 1px solid #c4921f;
-  border-radius: 999px;
-  background: #e8b84a;
-  padding: 8px 14px;
-  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid #b9852b;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f0d188 0%, #dfa847 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 244, 0.55),
+    0 2px 6px rgba(133, 92, 24, 0.18);
+  color: #1e2420;
   font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.pixai-generate:hover:not(:disabled) {
+  border-color: #a6741e;
+  background: linear-gradient(180deg, #f4d896 0%, #e4b155 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 244, 0.65),
+    0 4px 12px rgba(133, 92, 24, 0.24);
+  transform: translateY(-1px);
+}
+
+.pixai-generate:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: inset 0 1px 2px rgba(74, 50, 10, 0.2);
 }
 
 .pixai-generate:disabled {
-  border-color: #d1d5db;
-  background: #e5e7eb;
-  color: #6b7280;
+  border-color: rgba(138, 114, 78, 0.28);
+  background: #f3ebdc;
+  box-shadow: none;
+  color: #8f826f;
   cursor: not-allowed;
+}
+
+.pixai-ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: currentColor;
+}
+
+.pixai-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid rgba(30, 36, 32, 0.22);
+  border-top-color: #1e2420;
+  border-radius: 999px;
+  animation: pixai-spin 0.8s linear infinite;
+}
+
+@keyframes pixai-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .pixai-status,
 .pixai-error {
   margin: 0;
   font-size: 13px;
+  color: #6b6154;
 }
 
 .pixai-error {

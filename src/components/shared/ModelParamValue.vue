@@ -38,7 +38,11 @@ let copyTimer = 0
 let resolveBatchSerial = 0
 
 function resolvedFor(entry: ParsedModelEntry): ResolvedCivitaiModel | null {
-  return resolvedMap[entry.id] ?? null
+  return resolvedMap[entry.id] ?? entry.pixaiInfo ?? null
+}
+
+function sourceLabel(entry: ParsedModelEntry): string {
+  return entry.source === 'pixai' ? 'PixAI' : 'Civitai'
 }
 
 function linkHref(entry: ParsedModelEntry): string {
@@ -47,9 +51,10 @@ function linkHref(entry: ParsedModelEntry): string {
 
 function tooltipFor(entry: ParsedModelEntry): string {
   const info = resolvedFor(entry)
+  const provider = sourceLabel(entry)
   const lines = [entry.rawPath]
   if (info?.matched && info.modelName) {
-    lines.push(`Civitai：${info.modelName}${info.versionName ? ` (${info.versionName})` : ''}`)
+    lines.push(`${provider}：${info.modelName}${info.versionName ? ` (${info.versionName})` : ''}`)
   }
   if (info?.trainedWords?.length) {
     lines.push(`觸發詞：${info.trainedWords.join(', ')}`)
@@ -85,6 +90,13 @@ watch(
     const serial = ++resolveBatchSerial
     openInfoId.value = null
     list.forEach((entry) => {
+      if (entry.source === 'pixai') {
+        loadingMap[entry.id] = false
+        if (entry.pixaiInfo) {
+          resolvedMap[entry.id] = entry.pixaiInfo
+        }
+        return
+      }
       loadingMap[entry.id] = true
       void resolveCivitaiModel({
         rawName: entry.rawPath,
@@ -122,7 +134,7 @@ watch(
           v-if="hasExtraInfo(entry)"
           class="info-toggle"
           type="button"
-          :title="openInfoId === entry.id ? '收合模型資訊' : '檢視 Civitai 觸發詞與預覽'"
+          :title="openInfoId === entry.id ? '收合模型資訊' : `檢視 ${sourceLabel(entry)} 觸發詞與預覽`"
           :aria-expanded="openInfoId === entry.id"
           @click.stop="toggleInfo(entry.id)"
         >
@@ -135,7 +147,7 @@ watch(
           :href="linkHref(entry)"
           target="_blank"
           rel="noopener noreferrer"
-          :title="resolvedFor(entry)?.matched ? `在 Civitai 開啟 ${resolvedFor(entry)?.modelName || entry.cleanName}` : `在 Civitai 搜尋 ${entry.cleanName}`"
+          :title="resolvedFor(entry)?.matched ? `在 ${sourceLabel(entry)} 開啟 ${resolvedFor(entry)?.modelName || entry.cleanName}` : `在 ${sourceLabel(entry)} 搜尋 ${entry.cleanName}`"
           @click.stop
         >
           ↗

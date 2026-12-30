@@ -25,6 +25,7 @@ export type PixaiStudioMemory = {
   mode: string
   batchSize: 1 | 4
   styleKey: string
+  promptHelper: 'disable' | 'low' | 'medium' | 'enable'
   seedText: string
   lockSeed: boolean
   loras: RememberedLora[]
@@ -73,6 +74,13 @@ export function readStudioMemory(): PixaiStudioMemory | null {
       mode: typeof parsed.mode === 'string' ? parsed.mode : '',
       batchSize: parsed.batchSize === 4 ? 4 : 1,
       styleKey: typeof parsed.styleKey === 'string' ? parsed.styleKey : '',
+      promptHelper:
+        parsed.promptHelper === 'disable'
+        || parsed.promptHelper === 'low'
+        || parsed.promptHelper === 'medium'
+        || parsed.promptHelper === 'enable'
+          ? parsed.promptHelper
+          : 'low',
       seedText: typeof parsed.seedText === 'string' ? parsed.seedText : '',
       lockSeed: Boolean(parsed.lockSeed),
       loras: Array.isArray(parsed.loras) ? parsed.loras.filter(isLora).map(normalizeLora) : [],
@@ -110,6 +118,6 @@ function normalizeLora(item: Partial<RememberedLora> & { versionId: string; titl
     loraBaseModelTypes: Array.isArray(item.loraBaseModelTypes)
       ? item.loraBaseModelTypes.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
       : [],
-    weight: typeof item.weight === 'number' ? item.weight : 0.8,
+    weight: typeof item.weight === 'number' ? item.weight : 0.7,
   }
 }
