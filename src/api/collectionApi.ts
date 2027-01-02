@@ -24,6 +24,7 @@ export type PublicCollectionBookResponse = {
   ownerName: string
   artworkCount: number
   createdAt: string
+  pageImageUrl: string | null
   pages: PublicCollectionArtworkPage[]
 }
 
@@ -36,6 +37,7 @@ export type BookCoverPreset = {
   frontCoverUrl: string | null
   spineImageUrl: string | null
   backCoverUrl: string | null
+  pageImageUrl: string | null
   promptTemplate: string | null
   builtIn: boolean
   enabled: boolean
@@ -64,6 +66,7 @@ export type UpdateBookCoverPresetInput = {
   clearFrontCover?: boolean
   clearSpineImage?: boolean
   clearBackCover?: boolean
+  clearPageImage?: boolean
 }
 
 export type ArtworkCollection = {
@@ -78,6 +81,7 @@ export type ArtworkCollection = {
   frontCoverUrl: string | null
   spineImageUrl: string | null
   backCoverUrl: string | null
+  pageImageUrl: string | null
   shelfRow: number
   spineWidth: number
   isPublic: boolean
@@ -97,6 +101,7 @@ export type UpdateBookAppearanceInput = {
   clearFrontCover?: boolean
   clearSpineImage?: boolean
   clearBackCover?: boolean
+  clearPageImage?: boolean
 }
 
 export type SaveCollectionInput = {
@@ -210,7 +215,7 @@ export function updateBookAppearance(
 export function uploadBookTexture(
   token: string,
   id: number,
-  part: 'front' | 'spine' | 'back',
+  part: 'front' | 'spine' | 'back' | 'page',
   file: File,
 ): Promise<ArtworkCollection> {
   const body = new FormData()
@@ -297,7 +302,7 @@ export function updateBookCoverPreset(
 export function uploadBookCoverPresetTexture(
   token: string,
   id: number,
-  part: 'front' | 'spine' | 'back',
+  part: 'front' | 'spine' | 'back' | 'page',
   file: File,
 ): Promise<BookCoverPreset> {
   const body = new FormData()

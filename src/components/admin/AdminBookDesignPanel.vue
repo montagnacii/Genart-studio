@@ -55,7 +55,7 @@ const PROMPT_STYLE_PRESETS = [
 
 const PART_SPECS = {
   front: {
-    label: '封面（Front Cover）',
+    label: '封面／封底（Front & Back Cover）',
     size: '1024 × 1536（2:3 直式）',
     ratio: '2:3',
     framing: 'flat orthographic front view of a single hardcover book front cover texture, full bleed edge-to-edge, clean blank center panel for title',
@@ -66,11 +66,11 @@ const PART_SPECS = {
     ratio: '1:4',
     framing: 'flat orthographic front view of a vertical hardcover book spine texture, five horizontal raised leather bands, symmetrical gold ornamental dividers, full bleed edge-to-edge',
   },
-  back: {
-    label: '封底（Back Cover）',
+  page: {
+    label: '內頁紙張（Inner Page）',
     size: '1024 × 1536（2:3 直式）',
     ratio: '2:3',
-    framing: 'flat orthographic front view of a matching hardcover book back cover texture, understated symmetrical corner border, calm uncluttered center surface, full bleed edge-to-edge',
+    framing: 'seamless flat top-down scan of a completely blank antique book paper texture, subtle natural paper fibers, uniform soft lighting, no text, no borders',
   },
 } as const
 
@@ -106,7 +106,7 @@ const editDescription = ref('')
 const editPromptTemplate = ref('')
 
 // Prompt 生成範例格式器
-const promptPart = ref<'front' | 'spine' | 'back'>('front')
+const promptPart = ref<'front' | 'spine' | 'page'>('front')
 const promptSurface = ref(PROMPT_STYLE_PRESETS[0]!.surface)
 const promptBackground = ref(PROMPT_STYLE_PRESETS[0]!.background)
 const promptExtra = ref('')
@@ -215,7 +215,7 @@ async function onCreatePreset() {
     newName.value = ''
     newThemeTag.value = ''
     newDescription.value = ''
-    statusText.value = `已新增書皮外觀「${created.name}」，現在可以為它上傳封面、書脊與封底貼圖`
+    statusText.value = `已新增書皮外觀「${created.name}」，現在可以為它上傳封面／封底、書脊與內頁紙張貼圖`
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : '新增書皮外觀失敗'
   } finally {
@@ -265,7 +265,7 @@ async function patchPreset(patch: Parameters<typeof updateBookCoverPreset>[2], m
   }
 }
 
-async function onPresetTextureFile(part: 'front' | 'spine' | 'back', event: Event) {
+async function onPresetTextureFile(part: 'front' | 'spine' | 'page', event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.item(0)
   input.value = ''
@@ -276,7 +276,7 @@ async function onPresetTextureFile(part: 'front' | 'spine' | 'back', event: Even
   try {
     const updated = await uploadBookCoverPresetTexture(token.value, selectedPreset.value.id, part, file)
     replacePreset(updated)
-    const label = part === 'front' ? '封面' : part === 'spine' ? '書脊' : '封底'
+    const label = part === 'front' ? '封面／封底' : part === 'spine' ? '書脊' : '內頁紙張'
     statusText.value = `已更新「${updated.name}」的${label}貼圖`
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : '貼圖上傳失敗'
@@ -355,7 +355,7 @@ async function patchSelectedBook(patch: Parameters<typeof updateBookAppearance>[
   }
 }
 
-async function onBookTextureFile(part: 'front' | 'spine' | 'back', event: Event) {
+async function onBookTextureFile(part: 'front' | 'spine' | 'page', event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.item(0)
   input.value = ''
@@ -366,7 +366,7 @@ async function onBookTextureFile(part: 'front' | 'spine' | 'back', event: Event)
   try {
     const updated = await uploadBookTexture(token.value, selectedBook.value.id, part, file)
     replaceCollection(updated)
-    const label = part === 'front' ? '封面' : part === 'spine' ? '書脊' : '封底'
+    const label = part === 'front' ? '封面／封底' : part === 'spine' ? '書脊' : '內頁紙張'
     statusText.value = `已更新${label}貼圖`
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : '貼圖上傳失敗'
@@ -558,14 +558,14 @@ onMounted(() => {
             <div class="tex-card">
               <div class="tex-head">
                 <div>
-                  <h3>封面（Front Cover）</h3>
-                  <span class="size-hint">標準 1024 × 1536（2:3）</span>
+                  <h3>封面／封底（Front &amp; Back）</h3>
+                  <span class="size-hint">標準 1024 × 1536（2:3，封面與封底共用）</span>
                 </div>
                 <button
                   v-if="selectedPreset.frontCoverUrl && !selectedPreset.frontCoverUrl.startsWith('/conservatory/')"
                   class="text-link"
                   type="button"
-                  @click="patchPreset({ clearFrontCover: true }, '已清除自訂封面貼圖')"
+                  @click="patchPreset({ clearFrontCover: true }, '已清除自訂封面／封底貼圖')"
                 >
                   清除
                 </button>
@@ -612,27 +612,27 @@ onMounted(() => {
             <div class="tex-card">
               <div class="tex-head">
                 <div>
-                  <h3>封底（Back Cover）</h3>
+                  <h3>內頁紙張（Inner Page）</h3>
                   <span class="size-hint">標準 1024 × 1536（2:3）</span>
                 </div>
                 <button
-                  v-if="selectedPreset.backCoverUrl && !selectedPreset.backCoverUrl.startsWith('/conservatory/')"
+                  v-if="selectedPreset.pageImageUrl && !selectedPreset.pageImageUrl.startsWith('/conservatory/')"
                   class="text-link"
                   type="button"
-                  @click="patchPreset({ clearBackCover: true }, '已清除自訂封底貼圖')"
+                  @click="patchPreset({ clearPageImage: true }, '已清除自訂內頁紙張貼圖')"
                 >
                   清除
                 </button>
               </div>
               <div class="tex-preview portrait">
                 <img
-                  :src="resolvePresetImage(selectedPreset.backCoverUrl, hardcoverAssets.backCover)"
-                  :alt="`${selectedPreset.name} 封底預覽`"
+                  :src="resolvePresetImage(selectedPreset.pageImageUrl, hardcoverAssets.pageFace)"
+                  :alt="`${selectedPreset.name} 內頁紙張預覽`"
                 >
               </div>
               <label class="upload-btn">
-                <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onPresetTextureFile('back', $event)">
-                <span>{{ busyPart === 'preset-back' ? '上傳中…' : '上傳／替換封底貼圖' }}</span>
+                <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onPresetTextureFile('page', $event)">
+                <span>{{ busyPart === 'preset-page' ? '上傳中…' : '上傳／替換內頁紙張' }}</span>
               </label>
             </div>
           </div>
@@ -653,7 +653,7 @@ onMounted(() => {
                   type="button"
                   @click="promptPart = key"
                 >
-                  {{ key === 'front' ? '封面 2:3' : key === 'spine' ? '書脊 1:4' : '封底 2:3' }}
+                  {{ key === 'front' ? '封面 2:3' : key === 'spine' ? '書脊 1:4' : '內頁 2:3' }}
                 </button>
               </div>
             </div>
@@ -828,12 +828,12 @@ onMounted(() => {
           <div class="textures-grid">
             <div class="tex-card">
               <div class="tex-head">
-                <h3>封面（Front Cover）</h3>
+                <h3>封面／封底（Front &amp; Back）</h3>
                 <button
                   v-if="selectedBook.frontCoverUrl"
                   class="text-link"
                   type="button"
-                  @click="patchSelectedBook({ clearFrontCover: true }, '已恢復內建皮革封面')"
+                  @click="patchSelectedBook({ clearFrontCover: true }, '已恢復內建皮革封面／封底')"
                 >
                   恢復內建預設
                 </button>
@@ -847,7 +847,7 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('front', $event)">
-                <span>{{ busyPart === 'book-front' ? '上傳中…' : '單獨更換封面圖' }}</span>
+                <span>{{ busyPart === 'book-front' ? '上傳中…' : '單獨更換封面／封底圖' }}</span>
               </label>
             </div>
 
@@ -878,12 +878,12 @@ onMounted(() => {
 
             <div class="tex-card">
               <div class="tex-head">
-                <h3>封底（Back Cover）</h3>
+                <h3>內頁紙張（Inner Page）</h3>
                 <button
-                  v-if="selectedBook.backCoverUrl"
+                  v-if="selectedBook.pageImageUrl"
                   class="text-link"
                   type="button"
-                  @click="patchSelectedBook({ clearBackCover: true }, '已恢復內建皮革封底')"
+                  @click="patchSelectedBook({ clearPageImage: true }, '已恢復預設內頁紙張')"
                 >
                   恢復內建預設
                 </button>
@@ -891,13 +891,13 @@ onMounted(() => {
               </div>
               <div class="tex-preview portrait">
                 <img
-                  :src="resolvePresetImage(selectedBook.backCoverUrl, hardcoverAssets.backCover)"
-                  alt="封底預覽"
+                  :src="resolvePresetImage(selectedBook.pageImageUrl, hardcoverAssets.pageFace)"
+                  alt="內頁紙張預覽"
                 >
               </div>
               <label class="upload-btn">
-                <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('back', $event)">
-                <span>{{ busyPart === 'book-back' ? '上傳中…' : '單獨更換封底圖' }}</span>
+                <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('page', $event)">
+                <span>{{ busyPart === 'book-page' ? '上傳中…' : '單獨更換內頁紙張' }}</span>
               </label>
             </div>
           </div>

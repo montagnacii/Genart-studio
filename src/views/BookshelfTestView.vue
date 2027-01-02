@@ -36,7 +36,7 @@ const shelfBooks = computed<ShelfBookSpec[]>(() =>
     tint: parseHexTint(col.spineColor),
     frontCoverUrl: resolveThumbnailUrl(col.frontCoverUrl) || null,
     spineImageUrl: resolveThumbnailUrl(col.spineImageUrl) || null,
-    backCoverUrl: resolveThumbnailUrl(col.backCoverUrl) || null,
+    backCoverUrl: resolveThumbnailUrl(col.backCoverUrl || col.frontCoverUrl) || null,
   })),
 )
 

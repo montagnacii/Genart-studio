@@ -7,13 +7,25 @@ const INK = '#1c1712'
 const MUTED = '#6a5a48'
 const BODY = '#3d3228'
 
-function fillPaper(context: CanvasRenderingContext2D) {
+function fillPaper(context: CanvasRenderingContext2D, paperImage?: CanvasImageSource | null) {
   const width = PAGE_W
   const height = PAGE_H
   context.fillStyle = '#efe6d4'
   context.fillRect(0, 0, width, height)
-  context.fillStyle = '#e7dcc6'
-  context.fillRect(width * 0.035, 0, 22, height)
+  const paperSize = paperImage ? imageSize(paperImage) : { width: 0, height: 0 }
+  if (paperImage && paperSize.width > 0 && paperSize.height > 0) {
+    const scale = Math.max(width / paperSize.width, height / paperSize.height)
+    const drawW = paperSize.width * scale
+    const drawH = paperSize.height * scale
+    const drawX = (width - drawW) / 2
+    const drawY = (height - drawH) / 2
+    context.drawImage(paperImage, drawX, drawY, drawW, drawH)
+    context.fillStyle = 'rgba(58, 42, 34, 0.06)'
+    context.fillRect(width * 0.035, 0, 22, height)
+  } else {
+    context.fillStyle = '#e7dcc6'
+    context.fillRect(width * 0.035, 0, 22, height)
+  }
   context.strokeStyle = 'rgba(58, 42, 34, 0.35)'
   context.lineWidth = 2
   context.strokeRect(width * 0.07, height * 0.055, width * 0.86, height * 0.89)
@@ -646,9 +658,13 @@ function pickCuratedSpecs(work: CollectionBookWorkData): Array<[string, string]>
   return rows
 }
 
-export function rasterCollectionIntroTexture(intro: CollectionBookIntroData, anisotropy: number) {
+export function rasterCollectionIntroTexture(
+  intro: CollectionBookIntroData,
+  anisotropy: number,
+  paperImage?: CanvasImageSource | null,
+) {
   const { canvas, context } = makeContext()
-  fillPaper(context)
+  fillPaper(context, paperImage)
   const width = PAGE_W
   const height = PAGE_H
   const maxY = height * 0.78
@@ -712,9 +728,10 @@ export function rasterCollectionPlateTexture(
   workIndex: number,
   title: string,
   anisotropy: number,
+  paperImage?: CanvasImageSource | null,
 ) {
   const { canvas, context } = makeContext()
-  fillPaper(context)
+  fillPaper(context, paperImage)
   const width = PAGE_W
   const height = PAGE_H
 
@@ -758,9 +775,10 @@ export function rasterCollectionAnalysisTexture(
   work: CollectionBookWorkData,
   workIndex: number,
   anisotropy: number,
+  paperImage?: CanvasImageSource | null,
 ) {
   const { canvas, context } = makeContext()
-  fillPaper(context)
+  fillPaper(context, paperImage)
   const width = PAGE_W
   const height = PAGE_H
   const left = width * 0.11

@@ -145,18 +145,11 @@ export class CollectionBookSession {
     this.rasterKeys.add(key)
   }
 
-  private async decodeImage(url: string): Promise<HTMLImageElement | null> {
-    if (!url) {
-      return null
-    }
-    const cached = this.decoded.get(url)
-    if (cached && cached.naturalWidth > 0) {
-      return cached
-    }
+  private async loadImageElement(src: string): Promise<HTMLImageElement | null> {
     const image = new Image()
     image.crossOrigin = 'anonymous'
     image.decoding = 'async'
-    image.src = url
+    image.src = src
     try {
       await image.decode()
     } catch {
@@ -165,11 +158,36 @@ export class CollectionBookSession {
         image.onerror = () => resolve()
       })
     }
-    if (image.naturalWidth > 0) {
+    return image.naturalWidth > 0 ? image : null
+  }
+
+  private async decodeImage(url: string): Promise<HTMLImageElement | null> {
+    if (!url) {
+      return null
+    }
+    const cached = this.decoded.get(url)
+    if (cached && cached.naturalWidth > 0) {
+      return cached
+    }
+    let image = await this.loadImageElement(url)
+    // 若瀏覽器先前以無 CORS 標頭快取了 immutable 圖片，附帶查詢參數繞過舊快取再試一次
+    if (!image && /^https?:\/\//i.test(url)) {
+      const sep = url.includes('?') ? '&' : '?'
+      image = await this.loadImageElement(`${url}${sep}cors=1`)
+    }
+    if (image && image.naturalWidth > 0) {
       this.decoded.set(url, image)
       return image
     }
     return null
+  }
+
+  private async resolvePaperImage(): Promise<HTMLImageElement | null> {
+    const paperUrl = resolveThumbnailUrl(this.book?.pageImageUrl)
+    if (!paperUrl) {
+      return null
+    }
+    return this.decodeImage(paperUrl)
   }
 
   async rasterIntro() {
@@ -178,6 +196,7 @@ export class CollectionBookSession {
     }
     const data = await this.ensureLoaded()
     await this.fonts()
+    const paperImage = await this.resolvePaperImage()
     const intro: CollectionBookIntroData = {
       title: data.title,
       volumeLabel: data.volumeLabel,
@@ -186,7 +205,7 @@ export class CollectionBookSession {
       artworkCount: data.artworkCount,
       year: yearOf(data.createdAt),
     }
-    const texture = rasterCollectionIntroTexture(intro, this.anisotropy)
+    const texture = rasterCollectionIntroTexture(intro, this.anisotropy, paperImage)
     this.put(1, texture, 'intro')
     return texture
   }
@@ -206,20 +225,21 @@ export class CollectionBookSession {
       return
     }
     await this.fonts()
+    const paperImage = await this.resolvePaperImage()
     const thumbUrl = resolveThumbnailUrl(page.thumbnailUrl)
     const image = thumbUrl ? await this.decodeImage(thumbUrl) : null
     if (yieldCpu) {
       await yieldFrame()
     }
     if (!this.rasterKeys.has(plateKey)) {
-      const texture = rasterCollectionPlateTexture(image, workIndex, page.title, this.anisotropy)
+      const texture = rasterCollectionPlateTexture(image, workIndex, page.title, this.anisotropy, paperImage)
       this.put(leftIndex, texture, plateKey)
     }
     if (yieldCpu) {
       await yieldFrame()
     }
     if (!this.rasterKeys.has(analysisKey)) {
-      const texture = rasterCollectionAnalysisTexture(parsed, workIndex, this.anisotropy)
+      const texture = rasterCollectionAnalysisTexture(parsed, workIndex, this.anisotropy, paperImage)
       this.put(rightIndex, texture, analysisKey)
     }
   }
