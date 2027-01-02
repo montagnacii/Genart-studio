@@ -126,6 +126,12 @@ const router = createRouter({
       component: () => import('../views/AdminCharacterPoolView.vue'),
     },
     {
+      path: '/manga',
+      name: 'manga-studio',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/MangaStudioView.vue'),
+    },
+    {
       path: '/mobile/review',
       name: 'mobile-review',
       meta: { requiresAdmin: true },

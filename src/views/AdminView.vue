@@ -48,6 +48,13 @@ const modules: AdminModuleCard[] = [
     action: '打開 ComfyUI 工作台 →',
   },
   {
+    kicker: 'MOSS Manga',
+    title: '漫畫製作（MOSS）',
+    desc: '分鏡畫布編輯、角色外貌與服裝變種管理、編譯預覽、Excel 批次匯入與 Colab 算力佇列。',
+    to: '/manga',
+    action: '進入漫畫製作 →',
+  },
+  {
     kicker: 'MuseAI Agent',
     title: '每日角色池與排序',
     desc: '挑選並排序已驗證角色、預覽／匯出 JSON 並批次匯入 MuseAI 每日角色池。',

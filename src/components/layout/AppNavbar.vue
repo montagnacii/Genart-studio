@@ -49,6 +49,7 @@ function toggleDropdown(name: string) {
             <RouterLink v-if="group.label === '展示' && isAdmin" to="/admin/books" @click="closeMenu">3D 書籍外觀</RouterLink>
             <RouterLink v-if="group.label === '工具' && isAdmin" to="/admin/pixai" @click="closeMenu">PixAI 生圖</RouterLink>
             <RouterLink v-if="group.label === '工具' && isAdmin" to="/admin/comfyui" @click="closeMenu">ComfyUI 生圖</RouterLink>
+            <RouterLink v-if="group.label === '工具' && isAdmin" to="/manga" @click="closeMenu">漫畫製作</RouterLink>
             <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin" @click="closeMenu">後台總覽</RouterLink>
             <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin/analytics" @click="closeMenu">數據分析</RouterLink>
           </div>
