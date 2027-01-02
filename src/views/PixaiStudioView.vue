@@ -1460,6 +1460,8 @@ function toggleHistory() {
           {{ selectedModel.name }} · {{ sizeSummary }}
         </span>
         <nav class="topbar-nav" aria-label="快速前往">
+          <RouterLink class="topbar-btn" to="/admin/comfyui">ComfyUI 工作台</RouterLink>
+          <RouterLink class="topbar-btn" to="/analyze">圖片解析</RouterLink>
           <RouterLink class="topbar-btn" to="/profile">我的畫廊</RouterLink>
           <RouterLink class="topbar-btn" to="/prompts">提示詞庫</RouterLink>
         </nav>

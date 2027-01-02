@@ -120,7 +120,12 @@ export function getArtwork(token: string, id: number): Promise<GalleryItem> {
 export function updateArtworkMetadata(
   token: string,
   id: number,
-  input: { title?: string; tags?: string[] },
+  input: {
+    title?: string
+    tags?: string[]
+    positivePrompt?: string
+    negativePrompt?: string
+  },
 ): Promise<GalleryItem> {
   return send(token, `/api/artworks/${id}`, {
     method: 'PATCH',
@@ -143,6 +148,10 @@ export function batchArtworks(
 
 export function listPendingReviewArtworks(token: string): Promise<GalleryItem[]> {
   return send(token, '/api/admin/artworks/pending')
+}
+
+export function listRejectedReviewArtworks(token: string): Promise<GalleryItem[]> {
+  return send(token, '/api/admin/artworks/rejected')
 }
 
 export function reviewArtwork(
@@ -180,9 +189,32 @@ export async function deleteArtwork(token: string, id: number): Promise<void> {
   }
 }
 
-export function uploadArtwork(token: string, file: File): Promise<GalleryItem[]> {
+export type UploadArtworkMetadata = {
+  title?: string
+  sourceTool?: string
+  positivePrompt?: string
+  negativePrompt?: string
+}
+
+export function uploadArtwork(
+  token: string,
+  file: File,
+  metadata?: UploadArtworkMetadata,
+): Promise<GalleryItem[]> {
   const body = new FormData()
   body.append('files', file)
+  if (metadata?.title?.trim()) {
+    body.append('title', metadata.title.trim())
+  }
+  if (metadata?.sourceTool?.trim()) {
+    body.append('sourceTool', metadata.sourceTool.trim())
+  }
+  if (metadata?.positivePrompt?.trim()) {
+    body.append('positivePrompt', metadata.positivePrompt.trim())
+  }
+  if (metadata?.negativePrompt?.trim()) {
+    body.append('negativePrompt', metadata.negativePrompt.trim())
+  }
   return send(token, '/api/artworks/upload', { method: 'POST', body })
 }
 

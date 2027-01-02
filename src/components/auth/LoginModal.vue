@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { registerChallengeRequest } from '../../api/authApi'
+import {
+  forgotPasswordRequest,
+  registerChallengeRequest,
+  resetPasswordRequest,
+} from '../../api/authApi'
 import { loginPreference, useAuth } from '../../composables/useAuth'
 
 const { isLoginOpen, closeLogin, login, register, loginWithGoogle } = useAuth()
@@ -10,26 +14,103 @@ const googleButtonRef = ref<HTMLElement | null>(null)
 
 const dialogRef = ref<HTMLElement | null>(null)
 const usernameInput = ref<HTMLInputElement | null>(null)
-const mode = ref<'login' | 'register'>('login')
+const resetEmailInput = ref<HTMLInputElement | null>(null)
+const mode = ref<'login' | 'register' | 'forgot' | 'reset'>('login')
 const username = ref('')
+const registerEmail = ref('')
 const password = ref('')
 const showPassword = ref(false)
 const rememberPassword = ref(loginPreference().remember)
 const usernameError = ref('')
+const emailError = ref('')
 const passwordError = ref('')
 const formError = ref('')
+const formNotice = ref('')
 const challengePrompt = ref('')
 const challengeToken = ref('')
 const challengeAnswer = ref('')
 const challengeError = ref('')
+
+// Forgot / Reset password state
+const resetEmail = ref('')
+const resetCode = ref('')
+const resetNewPassword = ref('')
+const resetConfirmPassword = ref('')
+const resetCodeError = ref('')
+const resetPasswordError = ref('')
+const resendCooldown = ref(0)
+let resendTimer: number | null = null
+
 const isSubmitting = ref(false)
 const previouslyFocused = ref<HTMLElement | null>(null)
+const modalTitle = computed(() => {
+  switch (mode.value) {
+    case 'register':
+      return '註冊'
+    case 'forgot':
+      return '忘記密碼'
+    case 'reset':
+      return '重設密碼'
+    default:
+      return '登入'
+  }
+})
+const modalNote = computed(() => {
+  switch (mode.value) {
+    case 'register':
+      return '帳號 3–30 字，密碼 8–100 字。註冊成功後會直接登入。'
+    case 'forgot':
+      return '請輸入帳號綁定的電子郵件，我們會寄送 6 位數驗證碼給您。'
+    case 'reset':
+      return `已嘗試寄送驗證碼至 ${resetEmail.value.trim()}，請輸入 6 位數驗證碼與新密碼。`
+    default:
+      return '使用已註冊的帳號登入。'
+  }
+})
 const submitLabel = computed(() => {
   if (isSubmitting.value) {
-    return mode.value === 'login' ? '登入中…' : '註冊中…'
+    switch (mode.value) {
+      case 'register':
+        return '註冊中…'
+      case 'forgot':
+        return '寄送中…'
+      case 'reset':
+        return '重設中…'
+      default:
+        return '登入中…'
+    }
   }
-  return mode.value === 'login' ? '登入' : '建立帳號'
+  switch (mode.value) {
+    case 'register':
+      return '建立帳號'
+    case 'forgot':
+      return '寄送驗證碼'
+    case 'reset':
+      return '確認重設密碼'
+    default:
+      return '登入'
+  }
 })
+
+function stopResendTimer() {
+  if (resendTimer !== null) {
+    window.clearInterval(resendTimer)
+    resendTimer = null
+  }
+}
+
+function startResendCooldown(seconds = 60) {
+  stopResendTimer()
+  resendCooldown.value = seconds
+  resendTimer = window.setInterval(() => {
+    if (resendCooldown.value <= 1) {
+      resendCooldown.value = 0
+      stopResendTimer()
+    } else {
+      resendCooldown.value -= 1
+    }
+  }, 1000)
+}
 
 async function loadChallenge() {
   challengeError.value = ''
@@ -48,31 +129,77 @@ async function loadChallenge() {
 function resetForm() {
   mode.value = 'login'
   username.value = ''
+  registerEmail.value = ''
   password.value = ''
   showPassword.value = false
   usernameError.value = ''
+  emailError.value = ''
   passwordError.value = ''
   formError.value = ''
+  formNotice.value = ''
   challengeAnswer.value = ''
   challengeError.value = ''
+  resetEmail.value = ''
+  resetCode.value = ''
+  resetNewPassword.value = ''
+  resetConfirmPassword.value = ''
+  resetCodeError.value = ''
+  resetPasswordError.value = ''
+  resendCooldown.value = 0
+  stopResendTimer()
   isSubmitting.value = false
+}
+
+function isValidEmail(raw: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim())
 }
 
 function validate(): boolean {
   usernameError.value = ''
+  emailError.value = ''
   passwordError.value = ''
   formError.value = ''
   challengeError.value = ''
+  resetCodeError.value = ''
+  resetPasswordError.value = ''
+
+  if (mode.value === 'forgot') {
+    if (!resetEmail.value.trim()) {
+      emailError.value = '請輸入電子郵件。'
+    } else if (!isValidEmail(resetEmail.value)) {
+      emailError.value = '電子郵件格式不正確。'
+    }
+    return !emailError.value
+  }
+
+  if (mode.value === 'reset') {
+    const code = resetCode.value.trim()
+    if (!/^\d{6}$/.test(code)) {
+      resetCodeError.value = '請輸入 6 位數驗證碼。'
+    }
+    if (!resetNewPassword.value) {
+      resetPasswordError.value = '請輸入新密碼。'
+    } else if (resetNewPassword.value.length < 8 || resetNewPassword.value.length > 100) {
+      resetPasswordError.value = '新密碼長度需介於 8 到 100。'
+    } else if (resetNewPassword.value !== resetConfirmPassword.value) {
+      resetPasswordError.value = '兩次輸入的新密碼不一致。'
+    }
+    return !resetCodeError.value && !resetPasswordError.value
+  }
 
   const trimmedUsername = username.value.trim()
 
-  const usernameMax = mode.value === 'register' ? 30 : 50
+  const usernameMax = mode.value === 'register' ? 30 : 255
   if (!trimmedUsername) {
-    usernameError.value = '請輸入帳號。'
+    usernameError.value = mode.value === 'register' ? '請輸入帳號。' : '請輸入帳號名稱或 Email。'
   } else if (trimmedUsername.length < 3 || trimmedUsername.length > usernameMax) {
     usernameError.value = mode.value === 'register'
       ? '帳號長度需介於 3 到 30。'
-      : '帳號長度需介於 3 到 50。'
+      : '帳號名稱或 Email 長度需介於 3 到 255。'
+  }
+
+  if (mode.value === 'register' && registerEmail.value.trim() && !isValidEmail(registerEmail.value)) {
+    emailError.value = '電子郵件格式不正確。'
   }
 
   if (!password.value) {
@@ -93,7 +220,7 @@ function validate(): boolean {
     }
   }
 
-  return !usernameError.value && !passwordError.value && !challengeError.value
+  return !usernameError.value && !emailError.value && !passwordError.value && !challengeError.value
 }
 
 async function onSubmit() {
@@ -102,17 +229,43 @@ async function onSubmit() {
   }
 
   isSubmitting.value = true
+  formError.value = ''
 
   try {
+    if (mode.value === 'forgot') {
+      const res = await forgotPasswordRequest(resetEmail.value.trim())
+      formNotice.value = res.message
+      mode.value = 'reset'
+      startResendCooldown(60)
+      return
+    }
+    if (mode.value === 'reset') {
+      await resetPasswordRequest(resetEmail.value.trim(), resetCode.value.trim(), resetNewPassword.value)
+      mode.value = 'login'
+      password.value = ''
+      resetCode.value = ''
+      resetNewPassword.value = ''
+      resetConfirmPassword.value = ''
+      formNotice.value = '密碼已重設完成，請使用新密碼登入。'
+      stopResendTimer()
+      resendCooldown.value = 0
+      return
+    }
     const account = username.value.trim()
     if (mode.value === 'register') {
-      await register(account, password.value, challengeToken.value, Number(challengeAnswer.value))
+      await register(
+        account,
+        password.value,
+        challengeToken.value,
+        Number(challengeAnswer.value),
+        registerEmail.value.trim() || undefined,
+      )
     } else {
       await login(account, password.value, rememberPassword.value)
     }
     resetForm()
   } catch (error) {
-    formError.value = error instanceof Error ? error.message : '登入失敗，請再試一次。'
+    formError.value = error instanceof Error ? error.message : '操作失敗，請再試一次。'
     if (mode.value === 'register') {
       await loadChallenge()
     }
@@ -121,14 +274,55 @@ async function onSubmit() {
   }
 }
 
+async function resendResetCode() {
+  if (isSubmitting.value || resendCooldown.value > 0 || !isValidEmail(resetEmail.value)) {
+    return
+  }
+  isSubmitting.value = true
+  formError.value = ''
+  try {
+    const res = await forgotPasswordRequest(resetEmail.value.trim())
+    formNotice.value = res.message
+    startResendCooldown(60)
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : '重新寄送失敗，請稍後再試。'
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+function openForgotMode() {
+  if (isSubmitting.value) return
+  mode.value = 'forgot'
+  formError.value = ''
+  formNotice.value = ''
+  emailError.value = ''
+  if (!resetEmail.value && isValidEmail(username.value)) {
+    resetEmail.value = username.value.trim()
+  }
+  void nextTick(() => resetEmailInput.value?.focus())
+}
+
+function backToLogin() {
+  if (isSubmitting.value) return
+  mode.value = 'login'
+  formError.value = ''
+  formNotice.value = ''
+  emailError.value = ''
+  resetCodeError.value = ''
+  resetPasswordError.value = ''
+}
+
 function toggleMode() {
   if (isSubmitting.value) {
     return
   }
   mode.value = mode.value === 'login' ? 'register' : 'login'
   usernameError.value = ''
+  emailError.value = ''
   passwordError.value = ''
   formError.value = ''
+  formNotice.value = ''
   if (mode.value === 'register') {
     void loadChallenge()
   } else {
@@ -330,6 +524,7 @@ watch(isLoginOpen, async (open) => {
 })
 
 onUnmounted(() => {
+  stopResendTimer()
   document.body.style.overflow = ''
   document.removeEventListener('keydown', onKeydown)
 })
@@ -350,7 +545,7 @@ onUnmounted(() => {
         aria-describedby="login-note"
       >
         <div class="modal-header">
-          <h2 id="login-title">{{ mode === 'login' ? '登入' : '註冊' }}</h2>
+          <h2 id="login-title">{{ modalTitle }}</h2>
           <button
             class="icon-button"
             type="button"
@@ -363,98 +558,243 @@ onUnmounted(() => {
         </div>
 
         <p id="login-note" class="placeholder-note">
-          {{ mode === 'login' ? '使用已註冊的帳號登入。' : '帳號 3–30 字，密碼 8–100 字。註冊成功後會直接登入。' }}
+          {{ modalNote }}
         </p>
 
         <form class="login-form" @submit.prevent="onSubmit">
-          <label class="field">
-            <span>帳號</span>
-            <input
-              ref="usernameInput"
-              v-model="username"
-              type="text"
-              name="username"
-              autocomplete="username"
-              :disabled="isSubmitting"
-              :aria-invalid="Boolean(usernameError)"
-              :aria-describedby="usernameError ? 'username-error' : undefined"
-            >
-            <span v-if="usernameError" id="username-error" class="field-error">{{ usernameError }}</span>
-          </label>
-
-          <label class="field">
-            <span>密碼</span>
-            <span class="password-row">
+          <template v-if="mode === 'forgot'">
+            <label class="field">
+              <span>電子郵件</span>
               <input
-                v-model="password"
-                :type="showPassword ? 'text' : 'password'"
-                name="password"
-                :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+                ref="resetEmailInput"
+                v-model="resetEmail"
+                type="email"
+                name="email"
+                autocomplete="email"
+                placeholder="name@example.com"
                 :disabled="isSubmitting"
-                :aria-invalid="Boolean(passwordError)"
-                :aria-describedby="passwordError ? 'password-error' : undefined"
+                :aria-invalid="Boolean(emailError)"
               >
+              <span v-if="emailError" class="field-error">{{ emailError }}</span>
+            </label>
+          </template>
+
+          <template v-else-if="mode === 'reset'">
+            <div class="reset-meta-row">
+              <span>收件信箱：<strong>{{ resetEmail }}</strong></span>
               <button
-                class="button button-secondary password-toggle"
+                class="mode-switch"
+                type="button"
+                :disabled="isSubmitting || resendCooldown > 0"
+                @click="resendResetCode"
+              >
+                {{ resendCooldown > 0 ? `重新寄送 (${resendCooldown}s)` : '重新寄送驗證碼' }}
+              </button>
+            </div>
+
+            <label class="field">
+              <span>6 位數驗證碼</span>
+              <input
+                v-model="resetCode"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                name="reset-code"
+                autocomplete="one-time-code"
+                placeholder="請輸入信中 6 位數字"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(resetCodeError)"
+              >
+              <span v-if="resetCodeError" class="field-error">{{ resetCodeError }}</span>
+            </label>
+
+            <label class="field">
+              <span>新密碼</span>
+              <span class="password-row">
+                <input
+                  v-model="resetNewPassword"
+                  :type="showPassword ? 'text' : 'password'"
+                  name="new-password"
+                  autocomplete="new-password"
+                  placeholder="至少 8 個字元"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(resetPasswordError)"
+                >
+                <button
+                  class="button button-secondary password-toggle"
+                  type="button"
+                  :disabled="isSubmitting"
+                  :aria-pressed="showPassword"
+                  :aria-label="showPassword ? '隱藏密碼' : '顯示密碼'"
+                  @click="showPassword = !showPassword"
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path
+                      d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                    />
+                    <circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+                    <path
+                      v-if="showPassword"
+                      d="M5 19 19 5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              </span>
+            </label>
+
+            <label class="field">
+              <span>確認新密碼</span>
+              <input
+                v-model="resetConfirmPassword"
+                :type="showPassword ? 'text' : 'password'"
+                name="confirm-new-password"
+                autocomplete="new-password"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(resetPasswordError)"
+              >
+              <span v-if="resetPasswordError" class="field-error">{{ resetPasswordError }}</span>
+            </label>
+          </template>
+
+          <template v-else>
+            <label class="field">
+              <span>{{ mode === 'login' ? '帳號名稱或 Email' : '帳號' }}</span>
+              <input
+                ref="usernameInput"
+                v-model="username"
+                type="text"
+                name="username"
+                autocomplete="username"
+                :placeholder="mode === 'login' ? '輸入帳號名稱或電子郵件' : ''"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(usernameError)"
+                :aria-describedby="usernameError ? 'username-error' : undefined"
+              >
+              <span v-if="usernameError" id="username-error" class="field-error">{{ usernameError }}</span>
+            </label>
+
+            <label v-if="mode === 'register'" class="field">
+              <span>電子郵件（選填，用於忘記密碼）</span>
+              <input
+                v-model="registerEmail"
+                type="email"
+                name="email"
+                autocomplete="email"
+                placeholder="name@example.com"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(emailError)"
+              >
+              <span v-if="emailError" class="field-error">{{ emailError }}</span>
+            </label>
+
+            <label class="field">
+              <span>密碼</span>
+              <span class="password-row">
+                <input
+                  v-model="password"
+                  :type="showPassword ? 'text' : 'password'"
+                  name="password"
+                  :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(passwordError)"
+                  :aria-describedby="passwordError ? 'password-error' : undefined"
+                >
+                <button
+                  class="button button-secondary password-toggle"
+                  type="button"
+                  :disabled="isSubmitting"
+                  :aria-pressed="showPassword"
+                  :aria-label="showPassword ? '隱藏密碼' : '顯示密碼'"
+                  @click="showPassword = !showPassword"
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path
+                      d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                    />
+                    <circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+                    <path
+                      v-if="showPassword"
+                      d="M5 19 19 5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              </span>
+              <span v-if="passwordError" id="password-error" class="field-error">{{ passwordError }}</span>
+            </label>
+
+            <label v-if="mode === 'register'" class="field">
+              <span>驗證：{{ challengePrompt || '…' }} = ?</span>
+              <input
+                v-model="challengeAnswer"
+                type="text"
+                inputmode="numeric"
+                name="challenge"
+                autocomplete="off"
+                :disabled="isSubmitting"
+                :aria-invalid="Boolean(challengeError)"
+                :aria-describedby="challengeError ? 'challenge-error' : undefined"
+              >
+              <span v-if="challengeError" id="challenge-error" class="field-error">{{ challengeError }}</span>
+            </label>
+
+            <div v-if="mode === 'login'" class="login-options-row">
+              <label class="remember">
+                <input v-model="rememberPassword" type="checkbox" name="remember" :disabled="isSubmitting">
+                <span>記住密碼</span>
+              </label>
+              <button
+                class="mode-switch"
                 type="button"
                 :disabled="isSubmitting"
-                :aria-pressed="showPassword"
-                :aria-label="showPassword ? '隱藏密碼' : '顯示密碼'"
-                @click="showPassword = !showPassword"
+                @click="openForgotMode"
               >
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path
-                    d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                  />
-                  <circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
-                  <path
-                    v-if="showPassword"
-                    d="M5 19 19 5"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                  />
-                </svg>
+                忘記密碼？
               </button>
-            </span>
-            <span v-if="passwordError" id="password-error" class="field-error">{{ passwordError }}</span>
-          </label>
+            </div>
+          </template>
 
-          <label v-if="mode === 'register'" class="field">
-            <span>驗證：{{ challengePrompt || '…' }} = ?</span>
-            <input
-              v-model="challengeAnswer"
-              type="text"
-              inputmode="numeric"
-              name="challenge"
-              autocomplete="off"
-              :disabled="isSubmitting"
-              :aria-invalid="Boolean(challengeError)"
-              :aria-describedby="challengeError ? 'challenge-error' : undefined"
-            >
-            <span v-if="challengeError" id="challenge-error" class="field-error">{{ challengeError }}</span>
-          </label>
-
-          <label v-if="mode === 'login'" class="remember">
-            <input v-model="rememberPassword" type="checkbox" name="remember" :disabled="isSubmitting">
-            <span>記住密碼</span>
-          </label>
-
+          <p v-if="formNotice" class="field-notice" role="status">{{ formNotice }}</p>
           <p v-if="formError" class="field-error" role="alert">{{ formError }}</p>
 
           <button class="button" type="submit" :disabled="isSubmitting">
             {{ submitLabel }}
           </button>
-          <button class="mode-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
+
+          <button
+            v-if="mode === 'forgot' || mode === 'reset'"
+            class="mode-switch"
+            type="button"
+            :disabled="isSubmitting"
+            @click="backToLogin"
+          >
+            ← 返回登入
+          </button>
+          <button
+            v-else
+            class="mode-switch"
+            type="button"
+            :disabled="isSubmitting"
+            @click="toggleMode"
+          >
             {{ mode === 'login' ? '沒有帳號？註冊' : '已有帳號？登入' }}
           </button>
         </form>
 
-        <div v-if="googleClientId" class="google-block">
+        <div v-if="googleClientId && (mode === 'login' || mode === 'register')" class="google-block">
           <p class="divider">或</p>
           <div ref="googleButtonRef" class="google-button" />
         </div>
@@ -618,6 +958,27 @@ input:focus-visible {
   width: 1rem;
   height: 1rem;
   accent-color: var(--botanical-emerald);
+}
+
+.login-options-row,
+.reset-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.field-notice {
+  margin: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(31, 111, 84, 0.12);
+  color: #1b5e46;
+  font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;
+  font-size: 0.85rem;
 }
 
 .field-error {

@@ -12,9 +12,11 @@ import {
 } from '@/api/collectionApi'
 import {
   batchArtworks,
+  deleteArtwork,
   galleryKey,
   listGallery,
   listPendingReviewArtworks,
+  listRejectedReviewArtworks,
   reviewArtwork,
   toggleGalleryFavorite,
   updateArtworkMetadata,
@@ -24,17 +26,22 @@ import {
 import AvatarCropModal from '@/components/auth/AvatarCropModal.vue'
 import CollectionEditorModal from '@/components/profile/CollectionEditorModal.vue'
 import ArtworkUploadModal, { type UploadArtworkEntry } from '@/components/safebooru/ArtworkUploadModal.vue'
+import ManualPromptModal, {
+  type ManualPromptUpdate,
+  type MissingPromptEntry,
+} from '@/components/safebooru/ManualPromptModal.vue'
 import { useAuth } from '@/composables/useAuth'
 import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
-type MainTab = 'WORKS' | 'COLLECTIONS' | 'FAVORITES' | 'PENDING'
-type VisibilityFilter = 'ALL' | 'PUBLIC' | 'PRIVATE'
+type MainTab = 'WORKS' | 'COLLECTIONS' | 'FAVORITES' | 'PENDING' | 'REJECTED'
+type VisibilityFilter = 'ALL' | 'PUBLIC' | 'PRIVATE' | 'REJECTED'
 type SortOrder = 'NEWEST' | 'OLDEST'
 
 const VISIBILITY_OPTIONS: { value: VisibilityFilter; label: string }[] = [
   { value: 'ALL', label: '全部' },
   { value: 'PUBLIC', label: '已公開' },
   { value: 'PRIVATE', label: '私密保存' },
+  { value: 'REJECTED', label: '未通過' },
 ]
 
 const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
@@ -51,6 +58,7 @@ const { user, isLoggedIn, isAdmin, token, openLogin, updateProfile, uploadAvatar
 const artworks = ref<GalleryItem[]>([])
 const collections = ref<ArtworkCollection[]>([])
 const pendingItems = ref<GalleryItem[]>([])
+const rejectedItems = ref<GalleryItem[]>([])
 const activeTab = ref<MainTab>('WORKS')
 const isLoadingCollections = ref(false)
 const collectionEditorOpen = ref(false)
@@ -100,6 +108,9 @@ document.addEventListener('click', onDocumentClick)
 document.addEventListener('keydown', onDocumentKeydown)
 
 const uploadOpen = ref(false)
+const manualPromptOpen = ref(false)
+const missingPromptItems = ref<MissingPromptEntry[]>([])
+const isSavingManualPrompts = ref(false)
 const avatarCropOpen = ref(false)
 const avatarFailed = ref(false)
 const isUploadingAvatar = ref(false)
@@ -127,6 +138,14 @@ const bioExpanded = ref(false)
 const manageMode = ref(false)
 const selectedIds = ref<number[]>([])
 const isBatchWorking = ref(false)
+const confirmBatchDeleteWorks = ref(false)
+
+const isLoadingRejected = ref(false)
+const selectedRejectedIds = ref<number[]>([])
+const confirmDeleteRejectedId = ref<number | null>(null)
+const deletingRejectedId = ref<number | null>(null)
+const confirmBatchDeleteRejected = ref(false)
+const isDeletingRejectedBatch = ref(false)
 
 const page = ref(1)
 const totalPages = ref(1)
@@ -160,6 +179,9 @@ const filteredArtworks = computed(() => {
       return false
     }
     if (visibilityFilter.value === 'PRIVATE' && item.isPublic) {
+      return false
+    }
+    if (visibilityFilter.value === 'REJECTED' && item.reviewStatus !== 'REJECTED') {
       return false
     }
     if (!needle) {
@@ -367,6 +389,92 @@ async function fetchPending() {
   }
 }
 
+async function fetchRejected() {
+  if (!token.value || !isAdmin.value) {
+    rejectedItems.value = []
+    return
+  }
+  isLoadingRejected.value = true
+  try {
+    rejectedItems.value = await listRejectedReviewArtworks(token.value)
+    const validIds = new Set(rejectedItems.value.map((item) => item.id))
+    selectedRejectedIds.value = selectedRejectedIds.value.filter((id) => validIds.has(id))
+  } catch {
+    // non-fatal
+  } finally {
+    isLoadingRejected.value = false
+  }
+}
+
+const allRejectedSelected = computed(
+  () => rejectedItems.value.length > 0 && selectedRejectedIds.value.length === rejectedItems.value.length,
+)
+
+function toggleSelectRejected(id: number) {
+  confirmBatchDeleteRejected.value = false
+  if (selectedRejectedIds.value.includes(id)) {
+    selectedRejectedIds.value = selectedRejectedIds.value.filter((entry) => entry !== id)
+  } else {
+    selectedRejectedIds.value = [...selectedRejectedIds.value, id]
+  }
+}
+
+function toggleSelectAllRejected() {
+  confirmBatchDeleteRejected.value = false
+  if (allRejectedSelected.value) {
+    selectedRejectedIds.value = []
+  } else {
+    selectedRejectedIds.value = rejectedItems.value.map((item) => item.id)
+  }
+}
+
+async function onDeleteSingleRejected(item: GalleryItem) {
+  if (!token.value || deletingRejectedId.value !== null) {
+    return
+  }
+  deletingRejectedId.value = item.id
+  errorMessage.value = ''
+  try {
+    await deleteArtwork(token.value, item.id)
+    rejectedItems.value = rejectedItems.value.filter((entry) => entry.id !== item.id)
+    selectedRejectedIds.value = selectedRejectedIds.value.filter((id) => id !== item.id)
+    const existedInWall = artworks.value.some((entry) => entry.id === item.id)
+    if (existedInWall) {
+      artworks.value = artworks.value.filter((entry) => entry.id !== item.id)
+      totalElements.value = Math.max(0, totalElements.value - 1)
+    }
+    confirmDeleteRejectedId.value = null
+    showToast(`已徹底刪除「${displayTitle(item)}」`)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '刪除作品失敗'
+  } finally {
+    deletingRejectedId.value = null
+  }
+}
+
+async function onBatchDeleteRejected() {
+  if (!token.value || selectedRejectedIds.value.length === 0 || isDeletingRejectedBatch.value) {
+    return
+  }
+  isDeletingRejectedBatch.value = true
+  errorMessage.value = ''
+  const idsToDelete = [...selectedRejectedIds.value]
+  try {
+    const count = await batchArtworks(token.value, idsToDelete, 'DELETE')
+    const deletedSet = new Set(idsToDelete)
+    rejectedItems.value = rejectedItems.value.filter((entry) => !deletedSet.has(entry.id))
+    selectedRejectedIds.value = []
+    confirmBatchDeleteRejected.value = false
+    confirmDeleteRejectedId.value = null
+    showToast(`已徹底刪除 ${count} 件未通過作品`)
+    await fetchArtworks(1, false)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '批次刪除失敗'
+  } finally {
+    isDeletingRejectedBatch.value = false
+  }
+}
+
 async function onLoadMore() {
   if (!hasMore.value || isLoadingMore.value) {
     return
@@ -375,18 +483,23 @@ async function onLoadMore() {
 }
 
 function openArtwork(item: GalleryItem) {
-  if (manageMode.value && activeTab.value !== 'PENDING') {
+  if (manageMode.value && activeTab.value !== 'PENDING' && activeTab.value !== 'REJECTED') {
     toggleSelect(item.id)
     return
   }
-  const order = (activeTab.value === 'PENDING' ? pendingItems.value : filteredArtworks.value).map(
-    (entry) => entry.id,
-  )
+  const sourceList =
+    activeTab.value === 'PENDING'
+      ? pendingItems.value
+      : activeTab.value === 'REJECTED'
+        ? rejectedItems.value
+        : filteredArtworks.value
+  const order = sourceList.map((entry) => entry.id)
   sessionStorage.setItem(WALL_ORDER_KEY, JSON.stringify(order))
   void router.push(`/artwork/${item.id}`)
 }
 
 function toggleSelect(id: number) {
+  confirmBatchDeleteWorks.value = false
   if (selectedIds.value.includes(id)) {
     selectedIds.value = selectedIds.value.filter((entry) => entry !== id)
   } else {
@@ -394,9 +507,15 @@ function toggleSelect(id: number) {
   }
 }
 
+function selectAllVisibleWorks() {
+  confirmBatchDeleteWorks.value = false
+  selectedIds.value = filteredArtworks.value.map((item) => item.id)
+}
+
 function toggleManageMode() {
   manageMode.value = !manageMode.value
   selectedIds.value = []
+  confirmBatchDeleteWorks.value = false
 }
 
 async function runBatch(action: 'DELETE' | 'SET_PUBLIC' | 'SET_PRIVATE') {
@@ -405,16 +524,23 @@ async function runBatch(action: 'DELETE' | 'SET_PUBLIC' | 'SET_PRIVATE') {
   }
   isBatchWorking.value = true
   errorMessage.value = ''
+  const idsSnapshot = [...selectedIds.value]
   try {
-    const count = await batchArtworks(token.value, selectedIds.value, action)
+    const count = await batchArtworks(token.value, idsSnapshot, action)
     const label =
       action === 'DELETE'
-        ? `已刪除 ${count} 件作品`
+        ? `已徹底刪除 ${count} 件作品`
         : action === 'SET_PUBLIC'
           ? `已將 ${count} 件作品設為公開`
           : `已將 ${count} 件作品設為私密`
     showToast(label)
+    if (action === 'DELETE') {
+      const deletedSet = new Set(idsSnapshot)
+      rejectedItems.value = rejectedItems.value.filter((entry) => !deletedSet.has(entry.id))
+      selectedRejectedIds.value = selectedRejectedIds.value.filter((id) => !deletedSet.has(id))
+    }
     selectedIds.value = []
+    confirmBatchDeleteWorks.value = false
     manageMode.value = false
     await fetchArtworks(1, false)
   } catch (error) {
@@ -431,8 +557,11 @@ async function onReview(item: GalleryItem, status: 'APPROVED' | 'REJECTED') {
   reviewingId.value = item.id
   errorMessage.value = ''
   try {
-    await reviewArtwork(token.value, item.id, status)
+    const updated = await reviewArtwork(token.value, item.id, status)
     pendingItems.value = pendingItems.value.filter((entry) => entry.id !== item.id)
+    if (status === 'REJECTED') {
+      rejectedItems.value = [updated, ...rejectedItems.value.filter((entry) => entry.id !== updated.id)]
+    }
     showToast(status === 'APPROVED' ? '已核准該作品' : '已退回該作品')
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '審核更新失敗'
@@ -448,17 +577,29 @@ async function onUpload(items: UploadArtworkEntry[]) {
   uploadOpen.value = false
   errorMessage.value = ''
   let uploaded = 0
+  const missingPrompts: MissingPromptEntry[] = []
   for (let index = 0; index < items.length; index += 1) {
     const entry = items[index]
     if (!entry) {
       continue
     }
-    uploadStatus.value = `正在上傳並解析第 ${index + 1} / ${items.length} 張：${entry.title || entry.file.name}`
+    uploadStatus.value = entry.isPng
+      ? `正在上傳並解析第 ${index + 1} / ${items.length} 張：${entry.title || entry.file.name}`
+      : `正在上傳第 ${index + 1} / ${items.length} 張：${entry.title || entry.file.name}`
     try {
-      const savedList = await uploadArtwork(token.value, entry.file)
+      const savedList = await uploadArtwork(token.value, entry.file, {
+        title: entry.title,
+        sourceTool: entry.isPng ? undefined : entry.sourceTool,
+        positivePrompt: entry.isPng ? undefined : entry.positivePrompt,
+        negativePrompt: entry.isPng ? undefined : entry.negativePrompt,
+      })
       const saved = savedList[0]
-      if (saved && entry.title) {
-        await updateArtworkMetadata(token.value, saved.id, { title: entry.title })
+      if (entry.isPng && saved && !saved.positivePrompt?.trim() && !saved.negativePrompt?.trim()) {
+        missingPrompts.push({
+          id: saved.id,
+          title: entry.title || saved.title || saved.fileName || '未命名作品',
+          thumbnailUrl: saved.thumbnailUrl || saved.originalFileUrl,
+        })
       }
       uploaded += 1
     } catch (error) {
@@ -474,6 +615,46 @@ async function onUpload(items: UploadArtworkEntry[]) {
     )
     await fetchArtworks(1, false)
   }
+  if (missingPrompts.length > 0) {
+    missingPromptItems.value = missingPrompts
+    manualPromptOpen.value = true
+  }
+}
+
+async function onSaveManualPrompts(updates: ManualPromptUpdate[]) {
+  if (!token.value || updates.length === 0) {
+    manualPromptOpen.value = false
+    missingPromptItems.value = []
+    return
+  }
+  isSavingManualPrompts.value = true
+  errorMessage.value = ''
+  let savedCount = 0
+  try {
+    for (const entry of updates) {
+      const updated = await updateArtworkMetadata(token.value, entry.id, {
+        positivePrompt: entry.positivePrompt,
+        negativePrompt: entry.negativePrompt,
+      })
+      const key = galleryKey(updated)
+      artworks.value = artworks.value.map((item) => (galleryKey(item) === key ? updated : item))
+      savedCount += 1
+    }
+    manualPromptOpen.value = false
+    missingPromptItems.value = []
+    if (savedCount > 0) {
+      showToast(`已補填 ${savedCount} 件作品的提示詞`)
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '儲存提示詞失敗'
+  } finally {
+    isSavingManualPrompts.value = false
+  }
+}
+
+function onSkipManualPrompts() {
+  manualPromptOpen.value = false
+  missingPromptItems.value = []
 }
 
 async function onToggleFavorite(item: GalleryItem) {
@@ -568,9 +749,12 @@ watch(
     void fetchCollections()
     if (isAdmin.value) {
       void fetchPending()
+      void fetchRejected()
     } else {
       pendingItems.value = []
-      if (activeTab.value === 'PENDING') {
+      rejectedItems.value = []
+      selectedRejectedIds.value = []
+      if (activeTab.value === 'PENDING' || activeTab.value === 'REJECTED') {
         activeTab.value = 'WORKS'
       }
     }
@@ -701,6 +885,10 @@ onUnmounted(() => {
               <dd>{{ pendingItems.length }}</dd>
               <dt>待審核</dt>
             </div>
+            <div v-if="isAdmin && rejectedItems.length > 0" class="stat-rejected">
+              <dd>{{ rejectedItems.length }}</dd>
+              <dt>未通過</dt>
+            </div>
           </dl>
         </header>
 
@@ -747,6 +935,18 @@ onUnmounted(() => {
           >
             待審核
             <span v-if="pendingItems.length > 0" class="pending-pill">{{ pendingItems.length }}</span>
+          </button>
+          <button
+            v-if="isAdmin"
+            class="tab-item"
+            :class="{ active: activeTab === 'REJECTED' }"
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'REJECTED'"
+            @click="activeTab = 'REJECTED'; fetchRejected()"
+          >
+            未通過
+            <span v-if="rejectedItems.length > 0" class="rejected-pill">{{ rejectedItems.length }}</span>
           </button>
         </nav>
 
@@ -955,6 +1155,128 @@ onUnmounted(() => {
           </div>
         </template>
 
+        <!-- Admin Rejected Artworks Cleanup Tab -->
+        <template v-else-if="activeTab === 'REJECTED' && isAdmin">
+          <div class="rejected-bar">
+            <p class="collections-hint">
+              審核未通過的作品會列於此處；刪除後會同步從資料庫與雲端圖檔徹底移除，無法復原。
+            </p>
+            <div v-if="rejectedItems.length > 0" class="rejected-bar-actions">
+              <button
+                class="outline-btn small"
+                type="button"
+                :disabled="isDeletingRejectedBatch"
+                @click="toggleSelectAllRejected"
+              >
+                {{ allRejectedSelected ? '取消全選' : `全選（${rejectedItems.length}）` }}
+              </button>
+              <button
+                v-if="selectedRejectedIds.length > 0 && !confirmBatchDeleteRejected"
+                class="danger-outline-btn small"
+                type="button"
+                :disabled="isDeletingRejectedBatch"
+                @click="confirmBatchDeleteRejected = true"
+              >
+                批次刪除（{{ selectedRejectedIds.length }}）
+              </button>
+              <template v-else-if="selectedRejectedIds.length > 0 && confirmBatchDeleteRejected">
+                <button
+                  class="danger-solid-btn small"
+                  type="button"
+                  :disabled="isDeletingRejectedBatch"
+                  @click="onBatchDeleteRejected"
+                >
+                  {{ isDeletingRejectedBatch ? '刪除中…' : `確認徹底刪除 ${selectedRejectedIds.length} 件？` }}
+                </button>
+                <button
+                  class="text-toggle"
+                  type="button"
+                  :disabled="isDeletingRejectedBatch"
+                  @click="confirmBatchDeleteRejected = false"
+                >
+                  取消
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <div v-if="isLoadingRejected" class="empty-box">正在載入未通過作品…</div>
+          <div v-else-if="rejectedItems.length === 0" class="empty-box">
+            目前沒有審核未通過的作品。
+          </div>
+          <div v-else class="pending-grid">
+            <article
+              v-for="item in rejectedItems"
+              :key="galleryKey(item)"
+              class="pending-card rejected-card"
+              :class="{ selected: selectedRejectedIds.includes(item.id) }"
+            >
+              <div class="rejected-media-wrap">
+                <button class="pending-thumb" type="button" @click="openArtwork(item)">
+                  <img
+                    :src="resolveThumbnailUrl(item.thumbnailUrl || item.originalFileUrl)"
+                    :alt="displayTitle(item)"
+                    loading="lazy"
+                  >
+                </button>
+                <button
+                  class="select-check interactive"
+                  :class="{ checked: selectedRejectedIds.includes(item.id) }"
+                  type="button"
+                  :aria-pressed="selectedRejectedIds.includes(item.id)"
+                  :aria-label="selectedRejectedIds.includes(item.id) ? '取消選取' : '選取此作品'"
+                  @click.stop="toggleSelectRejected(item.id)"
+                >
+                  {{ selectedRejectedIds.includes(item.id) ? '✓' : '' }}
+                </button>
+                <span class="status-tag rejected rejected-card-badge">未通過</span>
+              </div>
+              <div class="pending-body">
+                <h3>{{ displayTitle(item) }}</h3>
+                <p class="pending-meta">
+                  上傳者：{{ item.authorName || '未命名用戶' }} · {{ formatDate(item.createdAt) }}
+                </p>
+                <div class="pending-actions">
+                  <button
+                    class="outline-btn small"
+                    type="button"
+                    @click="toggleSelectRejected(item.id)"
+                  >
+                    {{ selectedRejectedIds.includes(item.id) ? '✓ 已選取' : '選取' }}
+                  </button>
+                  <button
+                    v-if="confirmDeleteRejectedId !== item.id"
+                    class="danger-outline-btn small"
+                    type="button"
+                    :disabled="deletingRejectedId === item.id || isDeletingRejectedBatch"
+                    @click="confirmDeleteRejectedId = item.id"
+                  >
+                    徹底刪除
+                  </button>
+                  <template v-else>
+                    <button
+                      class="danger-solid-btn small"
+                      type="button"
+                      :disabled="deletingRejectedId === item.id"
+                      @click="onDeleteSingleRejected(item)"
+                    >
+                      {{ deletingRejectedId === item.id ? '刪除中…' : '確認刪除？' }}
+                    </button>
+                    <button
+                      class="text-toggle"
+                      type="button"
+                      :disabled="deletingRejectedId === item.id"
+                      @click="confirmDeleteRejectedId = null"
+                    >
+                      取消
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </article>
+          </div>
+        </template>
+
         <!-- Main Masonry Wall -->
         <template v-else>
           <div v-if="isLoading" class="empty-box">正在整理你的作品牆…</div>
@@ -1066,6 +1388,14 @@ onUnmounted(() => {
             class="outline-btn small"
             type="button"
             :disabled="isBatchWorking"
+            @click="selectAllVisibleWorks"
+          >
+            全選目前顯示
+          </button>
+          <button
+            class="outline-btn small"
+            type="button"
+            :disabled="isBatchWorking"
             @click="runBatch('SET_PUBLIC')"
           >
             設為公開
@@ -1079,14 +1409,30 @@ onUnmounted(() => {
             設為私密
           </button>
           <button
+            v-if="!confirmBatchDeleteWorks"
             class="danger-outline-btn small"
+            type="button"
+            :disabled="isBatchWorking"
+            @click="confirmBatchDeleteWorks = true"
+          >
+            批次刪除
+          </button>
+          <button
+            v-else
+            class="danger-solid-btn small"
             type="button"
             :disabled="isBatchWorking"
             @click="runBatch('DELETE')"
           >
-            批次刪除
+            {{ isBatchWorking ? '刪除中…' : `確認徹底刪除 ${selectedIds.length} 件？` }}
           </button>
-          <button class="text-toggle" type="button" @click="selectedIds = []">清除選取</button>
+          <button
+            class="text-toggle"
+            type="button"
+            @click="selectedIds = []; confirmBatchDeleteWorks = false"
+          >
+            清除選取
+          </button>
         </div>
       </div>
     </Transition>
@@ -1172,6 +1518,14 @@ onUnmounted(() => {
       :open="uploadOpen"
       @close="uploadOpen = false"
       @upload="onUpload"
+    />
+
+    <ManualPromptModal
+      :open="manualPromptOpen"
+      :items="missingPromptItems"
+      :saving="isSavingManualPrompts"
+      @skip="onSkipManualPrompts"
+      @save="onSaveManualPrompts"
     />
   </div>
 </template>
@@ -2198,8 +2552,97 @@ onUnmounted(() => {
 
 .pending-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
   margin-top: 0.35rem;
+}
+
+.stat-rejected dd {
+  color: #b43c3c;
+}
+
+.rejected-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.38rem;
+  border-radius: 999px;
+  background: #b43c3c;
+  color: #fffdf8;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.rejected-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.rejected-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rejected-card.selected {
+  border-color: #b43c3c;
+  box-shadow: 0 0 0 2px #b43c3c;
+}
+
+.rejected-media-wrap {
+  position: relative;
+}
+
+.rejected-card-badge {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  pointer-events: none;
+}
+
+.select-check.interactive {
+  padding: 0;
+  cursor: pointer;
+}
+
+.danger-solid-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid #b43c3c;
+  border-radius: 999px;
+  background: #b43c3c;
+  color: #fffdf8;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.danger-solid-btn:hover:not(:disabled) {
+  background: #962f2f;
+  border-color: #962f2f;
+}
+
+.danger-solid-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.danger-solid-btn.small {
+  padding: 0.38rem 0.82rem;
+  font-size: 0.8rem;
 }
 
 .load-more-wrap {

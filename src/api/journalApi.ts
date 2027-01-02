@@ -1,7 +1,17 @@
+export type MuseThemeSummary = {
+  id: number
+  title: string
+  rationale: string | null
+  characterTag: string | null
+  status: string
+}
+
 export type JournalEntry = {
   date: string
   done: string
   plan: string
+  museArticleTitle: string
+  museTheme: MuseThemeSummary | null
 }
 
 type ApiResponse<T> = {
@@ -36,7 +46,7 @@ export async function listJournal(token: string, from: string, to: string): Prom
 export async function saveJournal(
   token: string,
   date: string,
-  body: { done: string; plan: string },
+  body: { done: string; plan: string; museArticleTitle: string },
 ): Promise<JournalEntry> {
   const response = await fetch(`/api/journal/${date}`, {
     method: 'PUT',

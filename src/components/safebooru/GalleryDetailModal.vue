@@ -174,7 +174,13 @@ onUnmounted(() => {
           </button>
           <img :src="displaySrc" :alt="item.fileName || item.externalId || '作品'">
           <span v-if="item.itemType === 'AIGC' && (isLoadingOriginal || originalBlobUrl)" class="quality-badge">
-            {{ isLoadingOriginal ? '載入原圖中…' : '原圖 PNG' }}
+            {{
+              isLoadingOriginal
+                ? '載入原圖中…'
+                : item.fileName?.match(/\.jpe?g$/i)
+                  ? '原圖 JPG'
+                  : '原圖 PNG'
+            }}
           </span>
           <button
             v-if="hasNext"

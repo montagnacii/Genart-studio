@@ -442,6 +442,14 @@ export type LensTag = {
   previewUrl: string | null
   popularity?: number
   aliases?: string | null
+  restricted?: boolean
+}
+
+export type TagRestrictedResult = {
+  id: number
+  categoryType: string
+  tagEn: string
+  restricted: boolean
 }
 
 export type LensCatalogue = {
@@ -466,6 +474,14 @@ export function listCatalog(type: string, includeRestricted = false) {
   return requestPublic<LensCatalogue>(
     `/api/public/prompt-library/catalog?type=${encodeURIComponent(type)}&includeRestricted=${includeRestricted ? 'true' : 'false'}`,
   )
+}
+
+export function updateCatalogTagRestricted(token: string, id: number, restricted: boolean) {
+  return request<TagRestrictedResult>(`/api/admin/prompt-library/catalog/${id}/restricted`, {
+    method: 'PATCH',
+    headers: authHeaders(token),
+    body: JSON.stringify({ restricted }),
+  })
 }
 
 export type DrawSlot = {

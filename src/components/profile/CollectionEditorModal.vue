@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import type { ArtworkCollection, SaveCollectionInput } from '@/api/collectionApi'
+import {
+  listPublicBookCoverPresets,
+  type ArtworkCollection,
+  type BookCoverPreset,
+  type SaveCollectionInput,
+} from '@/api/collectionApi'
 import type { GalleryItem } from '@/api/galleryApi'
+import { hardcoverAssets } from '@/data/hardcoverAssets'
 import { resolveThumbnailUrl } from '@/lib/resolveThumbnailUrl'
 
 const SPINE_PALETTE = [
@@ -26,6 +32,8 @@ const emit = defineEmits<{
   save: [payload: SaveCollectionInput, editingId: number | null]
 }>()
 
+const PICKER_PAGE_SIZE = 9
+
 const title = ref('')
 const volumeLabel = ref('')
 const description = ref('')
@@ -33,7 +41,11 @@ const spineColor = ref('#2d5a43')
 const isPublic = ref(false)
 const selectedIds = ref<number[]>([])
 const coverArtworkId = ref<number | null>(null)
+const coverPresetId = ref<number | null>(null)
+const coverPresets = ref<BookCoverPreset[]>([])
 const localError = ref('')
+const pickerPage = ref(1)
+const pickerQuery = ref('')
 
 const artworkMap = computed(() => {
   const map = new Map<number, GalleryItem>()
@@ -43,11 +55,79 @@ const artworkMap = computed(() => {
   return map
 })
 
+const filteredArtworks = computed(() => {
+  const keyword = pickerQuery.value.trim().toLowerCase()
+  if (!keyword) {
+    return props.artworks
+  }
+  return props.artworks.filter((item) => {
+    const label = artTitle(item).toLowerCase()
+    const file = (item.fileName ?? '').toLowerCase()
+    return label.includes(keyword) || file.includes(keyword)
+  })
+})
+
+const totalPickerPages = computed(() =>
+  Math.max(1, Math.ceil(filteredArtworks.value.length / PICKER_PAGE_SIZE)),
+)
+
+const pagedArtworks = computed(() => {
+  const safePage = Math.min(Math.max(1, pickerPage.value), totalPickerPages.value)
+  const start = (safePage - 1) * PICKER_PAGE_SIZE
+  return filteredArtworks.value.slice(start, start + PICKER_PAGE_SIZE)
+})
+
+function setPickerPage(nextPage: number) {
+  pickerPage.value = Math.min(Math.max(1, nextPage), totalPickerPages.value)
+}
+
+watch(pickerQuery, () => {
+  pickerPage.value = 1
+})
+
+watch(totalPickerPages, (maxPage) => {
+  if (pickerPage.value > maxPage) {
+    pickerPage.value = maxPage
+  }
+})
+
 const orderedSelected = computed(() =>
   selectedIds.value
     .map((id) => artworkMap.value.get(id))
     .filter((item): item is GalleryItem => Boolean(item)),
 )
+
+function resolvePresetCover(preset: BookCoverPreset): string {
+  const url = preset.frontCoverUrl
+  if (!url) {
+    return encodeURI(hardcoverAssets.frontCover)
+  }
+  if (url.startsWith('/conservatory/')) {
+    return encodeURI(url)
+  }
+  return resolveThumbnailUrl(url)
+}
+
+function selectCoverPreset(preset: BookCoverPreset) {
+  coverPresetId.value = preset.id
+  if (preset.spineColor) {
+    spineColor.value = preset.spineColor
+  }
+}
+
+async function ensureCoverPresetsLoaded() {
+  if (coverPresets.value.length > 0) {
+    return
+  }
+  try {
+    coverPresets.value = await listPublicBookCoverPresets()
+    if (coverPresetId.value == null && coverPresets.value[0]) {
+      coverPresetId.value = coverPresets.value[0].id
+    }
+  } catch {
+    coverPresets.value = []
+  }
+}
 
 function artTitle(item: GalleryItem): string {
   if (item.title && item.title.trim()) {
@@ -101,6 +181,7 @@ function onSubmit() {
       description: description.value.trim() || undefined,
       spineColor: spineColor.value,
       coverArtworkId: coverArtworkId.value,
+      coverPresetId: coverPresetId.value,
       isPublic: isPublic.value,
       artworkIds: selectedIds.value,
     },
@@ -123,6 +204,8 @@ watch(
     }
     document.addEventListener('keydown', onKeydown)
     localError.value = ''
+    pickerPage.value = 1
+    pickerQuery.value = ''
     if (editing) {
       title.value = editing.title
       volumeLabel.value = editing.volumeLabel ?? ''
@@ -131,6 +214,7 @@ watch(
       isPublic.value = editing.isPublic
       selectedIds.value = [...editing.artworkIds]
       coverArtworkId.value = editing.coverArtworkId ?? editing.artworkIds[0] ?? null
+      coverPresetId.value = editing.coverPresetId ?? null
     } else {
       title.value = ''
       volumeLabel.value = 'Vol. 01'
@@ -139,7 +223,9 @@ watch(
       isPublic.value = false
       selectedIds.value = []
       coverArtworkId.value = null
+      coverPresetId.value = coverPresets.value[0]?.id ?? null
     }
+    void ensureCoverPresetsLoaded()
   },
 )
 
@@ -192,6 +278,25 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <div v-if="coverPresets.length > 0" class="field">
+              <span>選擇平台書皮外觀（公開至 3D 書櫃時套用）</span>
+              <div class="preset-strip">
+                <button
+                  v-for="preset in coverPresets"
+                  :key="preset.id"
+                  class="preset-card"
+                  :class="{ active: coverPresetId === preset.id }"
+                  type="button"
+                  :title="preset.description || preset.name"
+                  @click="selectCoverPreset(preset)"
+                >
+                  <img :src="resolvePresetCover(preset)" :alt="preset.name">
+                  <span class="preset-name">{{ preset.name }}</span>
+                  <span v-if="preset.themeTag" class="preset-tag">{{ preset.themeTag }}</span>
+                </button>
+              </div>
+            </div>
+
             <label class="field">
               <span>編者語 / 作品集簡介</span>
               <textarea
@@ -230,26 +335,59 @@ onUnmounted(() => {
           </div>
 
           <div class="picker-col">
-            <p class="picker-title">從個人作品中勾選收錄（{{ selectedIds.length }} 已選）</p>
+            <div class="picker-head">
+              <p class="picker-title">從個人作品中勾選收錄（{{ selectedIds.length }} 已選／共 {{ artworks.length }} 張）</p>
+              <input
+                v-if="artworks.length > PICKER_PAGE_SIZE"
+                v-model="pickerQuery"
+                class="picker-search"
+                type="search"
+                placeholder="篩選作品名稱…"
+              >
+            </div>
             <div v-if="artworks.length === 0" class="picker-empty">
               目前還沒有已上傳的作品，建立空白作品集後也可以隨時回來加入。
             </div>
-            <div v-else class="picker-grid">
-              <button
-                v-for="art in artworks"
-                :key="art.id"
-                class="pick-tile"
-                :class="{ picked: selectedIds.includes(art.id) }"
-                type="button"
-                @click="toggleArtwork(art.id)"
-              >
-                <img :src="resolveThumbnailUrl(art.thumbnailUrl || art.originalFileUrl)" :alt="artTitle(art)" loading="lazy">
-                <span v-if="selectedIds.includes(art.id)" class="pick-order">
-                  {{ selectedIds.indexOf(art.id) + 1 }}
-                </span>
-                <span class="pick-caption">{{ artTitle(art) }}</span>
-              </button>
+            <div v-else-if="filteredArtworks.length === 0" class="picker-empty">
+              找不到符合「{{ pickerQuery }}」的作品。
             </div>
+            <template v-else>
+              <div class="picker-grid">
+                <button
+                  v-for="art in pagedArtworks"
+                  :key="art.id"
+                  class="pick-tile"
+                  :class="{ picked: selectedIds.includes(art.id) }"
+                  type="button"
+                  @click="toggleArtwork(art.id)"
+                >
+                  <img :src="resolveThumbnailUrl(art.thumbnailUrl || art.originalFileUrl)" :alt="artTitle(art)" loading="lazy">
+                  <span v-if="selectedIds.includes(art.id)" class="pick-order">
+                    {{ selectedIds.indexOf(art.id) + 1 }}
+                  </span>
+                  <span class="pick-caption">{{ artTitle(art) }}</span>
+                </button>
+              </div>
+              <div v-if="totalPickerPages > 1" class="picker-pager" aria-label="作品選單分頁">
+                <button
+                  class="pager-btn"
+                  type="button"
+                  :disabled="pickerPage <= 1"
+                  @click="setPickerPage(pickerPage - 1)"
+                >
+                  ← 上一頁
+                </button>
+                <span class="pager-info">第 {{ pickerPage }} / {{ totalPickerPages }} 頁</span>
+                <button
+                  class="pager-btn"
+                  type="button"
+                  :disabled="pickerPage >= totalPickerPages"
+                  @click="setPickerPage(pickerPage + 1)"
+                >
+                  下一頁 →
+                </button>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -399,6 +537,50 @@ onUnmounted(() => {
   transform: scale(1.12);
 }
 
+.preset-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+  gap: 0.55rem;
+}
+
+.preset-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.35rem;
+  border: 2px solid rgba(30, 36, 32, 0.12);
+  border-radius: 10px;
+  background: #f6f2ea;
+  color: #1e2420;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.preset-card.active {
+  border-color: #9c722d;
+  background: #fffdf8;
+  box-shadow: 0 0 0 1px #9c722d;
+}
+
+.preset-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.preset-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.preset-tag {
+  font-size: 0.66rem;
+  color: #6b746e;
+}
+
 .public-toggle {
   display: flex;
   align-items: center;
@@ -509,13 +691,70 @@ onUnmounted(() => {
   text-align: center;
 }
 
+.picker-head {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.picker-search {
+  width: 100%;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid rgba(30, 36, 32, 0.18);
+  border-radius: 9px;
+  background: #f6f2ea;
+  color: #1e2420;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.picker-search:focus {
+  outline: none;
+  border-color: #1e2420;
+  background: #fffdf8;
+}
+
 .picker-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 0.6rem;
-  max-height: 25rem;
-  overflow: auto;
-  padding-right: 0.2rem;
+}
+
+.picker-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-top: 0.35rem;
+}
+
+.pager-btn {
+  padding: 0.34rem 0.72rem;
+  border: 1px solid rgba(30, 36, 32, 0.2);
+  border-radius: 8px;
+  background: #fffdf8;
+  color: #1e2420;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pager-btn:hover:not(:disabled) {
+  border-color: #1e2420;
+  background: #f6f2ea;
+}
+
+.pager-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.pager-info {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #5c665e;
 }
 
 .pick-tile {

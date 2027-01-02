@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { listJournal, saveJournal, type JournalEntry } from '@/api/journalApi'
 import { useAuth } from '@/composables/useAuth'
 
@@ -14,14 +14,23 @@ const entries = ref<Record<string, JournalEntry>>({})
 const upcoming = ref<JournalEntry[]>([])
 const draftDone = ref('')
 const draftPlan = ref('')
+const draftArticleTitle = ref('')
 const savedDone = ref('')
 const savedPlan = ref('')
+const savedArticleTitle = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const notice = ref('')
 const noticeOk = ref(false)
 
-const dirty = computed(() => draftDone.value !== savedDone.value || draftPlan.value !== savedPlan.value)
+const dirty = computed(
+  () =>
+    draftDone.value !== savedDone.value
+    || draftPlan.value !== savedPlan.value
+    || draftArticleTitle.value !== savedArticleTitle.value,
+)
+const selectedEntry = computed(() => entries.value[selected.value] ?? null)
+const selectedMuseTheme = computed(() => selectedEntry.value?.museTheme ?? null)
 const monthLabel = computed(() => `${cursor.value.getFullYear()}年${cursor.value.getMonth() + 1}月`)
 const cells = computed(() => monthCells(cursor.value))
 const selectedDate = computed(() => parseIso(selected.value))
@@ -82,8 +91,27 @@ function applyDraft(date: string) {
   const entry = entries.value[date]
   draftDone.value = entry?.done ?? ''
   draftPlan.value = entry?.plan ?? ''
+  draftArticleTitle.value = entry?.museArticleTitle ?? ''
   savedDone.value = draftDone.value
   savedPlan.value = draftPlan.value
+  savedArticleTitle.value = draftArticleTitle.value
+}
+
+function museStatusLabel(status: string): string {
+  switch (status) {
+    case 'DONE':
+      return '已完成'
+    case 'GENERATING':
+      return '生成中'
+    case 'PENDING_GENERATION':
+      return '待生成'
+    case 'PARTIAL':
+      return '部分完成'
+    case 'FAILED':
+      return '失敗'
+    default:
+      return status
+  }
 }
 
 async function refresh() {
@@ -134,9 +162,10 @@ async function persist() {
     const saved = await saveJournal(token.value, selected.value, {
       done: draftDone.value,
       plan: draftPlan.value,
+      museArticleTitle: draftArticleTitle.value,
     })
     const next = { ...entries.value }
-    if (!saved.done && !saved.plan) {
+    if (!saved.done && !saved.plan && !saved.museArticleTitle && !saved.museTheme) {
       delete next[saved.date]
     } else {
       next[saved.date] = saved
@@ -144,8 +173,10 @@ async function persist() {
     entries.value = next
     savedDone.value = saved.done
     savedPlan.value = saved.plan
+    savedArticleTitle.value = saved.museArticleTitle ?? ''
     draftDone.value = saved.done
     draftPlan.value = saved.plan
+    draftArticleTitle.value = saved.museArticleTitle ?? ''
     const tomorrow = iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1))
     if (saved.date >= tomorrow) {
       upcoming.value = upcoming.value.filter((row) => row.date !== saved.date)
@@ -154,7 +185,7 @@ async function persist() {
       }
     }
     noticeOk.value = true
-    notice.value = saved.done || saved.plan ? '已記下。' : '這一天的紀錄已清掉。'
+    notice.value = saved.done || saved.plan || saved.museArticleTitle ? '已記下。' : '這一天的紀錄已清掉。'
     return true
   } catch (error) {
     noticeOk.value = false
@@ -205,6 +236,22 @@ async function goToday() {
   }
 }
 
+function onVisibilityOrFocus() {
+  if (document.visibilityState === 'visible' && token.value && !dirty.value && !saving.value && !loading.value) {
+    void refresh()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('focus', onVisibilityOrFocus)
+  document.addEventListener('visibilitychange', onVisibilityOrFocus)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', onVisibilityOrFocus)
+  document.removeEventListener('visibilitychange', onVisibilityOrFocus)
+})
+
 function dayClass(date: Date) {
   const key = iso(date)
   return {
@@ -219,7 +266,7 @@ function dayClass(date: Date) {
   <article class="page-width notebook">
     <p class="section-kicker">Notes</p>
     <h1 class="section-title">記事本</h1>
-    <p class="section-copy">選一個日期，記下這天做了什麼，或寫下之後的計畫。紀錄只存在目前這個帳號。</p>
+    <p class="section-copy">選一個日期，記下這天做了什麼，或寫下之後的計畫。支援手動編輯，也可由 AI 助理壓縮摘要每日開發改動後自動填入。</p>
 
     <div v-if="!isLoggedIn" class="gate">
       <p>請先登入，才能記下每天的內容。</p>
@@ -253,17 +300,51 @@ function dayClass(date: Date) {
               <span class="marks" aria-hidden="true">
                 <i v-if="entryOf(iso(date))?.done" class="mark done" />
                 <i v-if="entryOf(iso(date))?.plan" class="mark plan" />
+                <i v-if="entryOf(iso(date))?.museTheme || entryOf(iso(date))?.museArticleTitle" class="mark muse" />
               </span>
             </button>
           </div>
-          <p class="legend"><i class="mark done" /> 做了什麼　<i class="mark plan" /> 計畫</p>
+          <p class="legend"><i class="mark done" /> 做了什麼　<i class="mark plan" /> 計畫　<i class="mark muse" /> MuseAI</p>
         </section>
 
         <section class="editor">
-          <h2>{{ selectedLabel }}</h2>
+          <div class="editor-head">
+            <h2>{{ selectedLabel }}</h2>
+            <button
+              class="sync-btn"
+              type="button"
+              :disabled="loading || saving || dirty"
+              :title="dirty ? '請先儲存目前未儲存的修改再同步' : '重新讀取最新紀錄（含 AI 助理寫入的摘要）'"
+              @click="refresh"
+            >
+              {{ loading ? '同步中…' : '重新同步' }}
+            </button>
+          </div>
+          <div class="muse-box">
+            <div class="muse-box-head">
+              <span class="muse-kicker">MuseAI 主題與文章</span>
+              <span v-if="selectedMuseTheme" class="muse-status">{{ museStatusLabel(selectedMuseTheme.status) }}</span>
+            </div>
+            <div v-if="selectedMuseTheme" class="muse-theme-card">
+              <strong class="muse-theme-title">{{ selectedMuseTheme.title }}</strong>
+              <p v-if="selectedMuseTheme.characterTag" class="muse-theme-meta">角色：{{ selectedMuseTheme.characterTag }}</p>
+              <p v-if="selectedMuseTheme.rationale" class="muse-theme-rationale">{{ selectedMuseTheme.rationale }}</p>
+            </div>
+            <p v-else class="muse-empty">這一天尚未接入 MuseAI 每日主題。</p>
+            <label class="muse-article-field">
+              MuseAI 文章標題
+              <input
+                v-model="draftArticleTitle"
+                type="text"
+                maxlength="240"
+                placeholder="由 MuseAI 接入或手動填入本日文章標題"
+              />
+            </label>
+          </div>
+
           <label>
-            這天做了什麼
-            <textarea v-model="draftDone" maxlength="8000" placeholder="今天完成的事" />
+            這天做了什麼（你與 AI 助理皆可編輯）
+            <textarea v-model="draftDone" maxlength="8000" placeholder="今天完成的事（或請 AI 助理摘要本日改動填入）" />
           </label>
           <label>
             這天的計畫
@@ -409,6 +490,83 @@ function dayClass(date: Date) {
   border: 1px solid var(--color-accent);
 }
 
+.mark.muse {
+  background: #58b99d;
+}
+
+.muse-box {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid rgba(88, 185, 157, 0.32);
+  background: rgba(88, 185, 157, 0.06);
+}
+
+.muse-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.muse-kicker {
+  color: #7cd4ba;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.muse-status {
+  padding: 0.12rem 0.5rem;
+  border: 1px solid rgba(88, 185, 157, 0.45);
+  color: #a6e7d3;
+  font-size: 0.72rem;
+}
+
+.muse-theme-card {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.muse-theme-title {
+  color: var(--color-heading);
+  font-size: 1rem;
+}
+
+.muse-theme-meta {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: 0.8rem;
+}
+
+.muse-theme-rationale {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.muse-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.84rem;
+}
+
+.muse-article-field {
+  margin-top: 0.15rem !important;
+}
+
+.muse-article-field input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-border);
+  background: #1c1c1c;
+  color: var(--color-heading);
+  font: inherit;
+}
+
 .legend {
   display: flex;
   align-items: center;
@@ -418,7 +576,33 @@ function dayClass(date: Date) {
   font-size: 0.8rem;
 }
 
-.editor h2,
+.editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.editor-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.sync-btn {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.sync-btn:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: rgba(196, 146, 74, 0.1);
+}
+
 .upcoming h2 {
   margin: 0 0 0.9rem;
   font-size: 1.25rem;

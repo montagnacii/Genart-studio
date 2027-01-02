@@ -105,11 +105,64 @@ export function registerRequest(
   password: string,
   challengeToken: string,
   challengeAnswer: number,
+  email?: string,
 ): Promise<AuthPayload> {
-  return postAuth('/api/auth/register', username, password, {
+  const extra: Record<string, string | number | boolean> = {
     challengeToken,
     challengeAnswer,
-  })
+  }
+  if (email && email.trim()) {
+    extra.email = email.trim()
+  }
+  return postAuth('/api/auth/register', username, password, extra)
+}
+
+export async function forgotPasswordRequest(
+  email: string,
+): Promise<{ message: string; expiresInMinutes: number }> {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/auth/forgot-password'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() }),
+    })
+  } catch {
+    throw new Error('連不到登入服務。請確認 Java API 已啟動。')
+  }
+  const payload = (await response.json().catch(() => null)) as ApiResponse<{
+    message: string
+    expiresInMinutes: number
+  }> | null
+  if (!response.ok || !payload?.success || !payload.data) {
+    throw new Error(payload?.message || `寄送驗證碼失敗（${response.status}）`)
+  }
+  return payload.data
+}
+
+export async function resetPasswordRequest(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/auth/reset-password'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email.trim(),
+        code: code.trim(),
+        newPassword,
+      }),
+    })
+  } catch {
+    throw new Error('連不到登入服務。請確認 Java API 已啟動。')
+  }
+  const payload = (await response.json().catch(() => null)) as ApiResponse<null> | null
+  if (!response.ok || !payload?.success) {
+    throw new Error(payload?.message || `重設密碼失敗（${response.status}）`)
+  }
 }
 
 export async function googleLoginRequest(idToken: string): Promise<AuthPayload> {

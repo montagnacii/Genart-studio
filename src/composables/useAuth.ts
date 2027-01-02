@@ -251,8 +251,9 @@ export function useAuth() {
     password: string,
     challengeToken: string,
     challengeAnswer: number,
+    email?: string,
   ): Promise<void> {
-    const result = await registerRequest(username, password, challengeToken, challengeAnswer)
+    const result = await registerRequest(username, password, challengeToken, challengeAnswer, email)
     persistSession(
       toAuthUser(
         result.userId,

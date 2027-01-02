@@ -13,5 +13,8 @@ export function resolveThumbnailUrl(url: string | null | undefined): string {
     const base = (import.meta.env.VITE_JAVA_API_BASE ?? '').replace(/\/$/, '')
     return `${base}${trimmed}`
   }
+  if (trimmed.startsWith('/conservatory/')) {
+    return encodeURI(trimmed)
+  }
   return trimmed
 }

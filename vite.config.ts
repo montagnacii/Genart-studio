@@ -63,6 +63,19 @@ export default defineConfig({
         target: 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
+      '/comfy-proxy': {
+        target: 'http://127.0.0.1:8188',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/comfy-proxy/, ''),
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.removeHeader('origin')
+            proxyReq.removeHeader('sec-fetch-site')
+            proxyReq.removeHeader('sec-fetch-mode')
+            proxyReq.removeHeader('sec-fetch-dest')
+          })
+        },
+      },
       '/api': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,

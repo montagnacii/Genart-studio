@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import markCrest from '@/assets/mark-crest.png'
 import {
   ARTIST_CATEGORY_COLORS,
@@ -47,7 +47,6 @@ import SavedMaterialsModal, {
   type SavedFolderChip,
   type SavedMaterialItem,
 } from '@/components/prompt/SavedMaterialsModal.vue'
-import PixaiGeneratePanel from '@/components/prompt/PixaiGeneratePanel.vue'
 import PromptDrawPanel from '@/components/prompt/PromptDrawPanel.vue'
 import TagCategoryView from '@/components/prompt/TagCategoryView.vue'
 import WorksPager from '@/components/safebooru/WorksPager.vue'
@@ -175,6 +174,37 @@ const STYLE_LINK_KEY = 'genart.prompt.styleCategoryLinks'
 const RECENT_COPY_KEY = 'genart.prompt.recentCopies'
 
 const { isLoggedIn, isAdmin, token, user, openLogin, logout } = useAuth()
+const router = useRouter()
+const STUDIO_TARGET_KEY = 'genart.prompt.targetStudio'
+const studioTarget = ref<'pixai' | 'comfyui'>(
+  localStorage.getItem(STUDIO_TARGET_KEY) === 'comfyui' ? 'comfyui' : 'pixai',
+)
+const pendingStudioJump = ref<'pixai' | 'comfyui' | null>(null)
+
+function selectStudioTarget(next: 'pixai' | 'comfyui') {
+  studioTarget.value = next
+  pendingStudioJump.value = null
+  localStorage.setItem(STUDIO_TARGET_KEY, next)
+}
+
+function sendPromptToStudio() {
+  if (!promptText.value.trim()) return
+  writeBasketPrompt(promptText.value)
+  pendingStudioJump.value = studioTarget.value
+}
+
+function confirmStudioJump() {
+  const target = pendingStudioJump.value ?? studioTarget.value
+  pendingStudioJump.value = null
+  void router.push({
+    path: target === 'comfyui' ? '/admin/comfyui' : '/admin/pixai',
+    query: { from: 'basket' },
+  })
+}
+
+function dismissStudioJump() {
+  pendingStudioJump.value = null
+}
 
 const SECTION_KEY = 'genart.prompt.section'
 function loadSection(): SectionId {
@@ -812,10 +842,10 @@ function phrasesFor(kind: DrawerKind) {
           key: `modifier:${item.tagEn}`,
           label: item.thumbnailUrl ? item.tagEn.replaceAll('_', ' ') : (item.labelZh || item.tagEn),
           thumb: item.thumbnailUrl ?? null,
-          count: 1,
+          count: Math.max(splitPromptTags(item.tagEn).length, 1),
           weight: item.weight,
           muted: item.muted ?? false,
-          tokens: [item.tagEn],
+          tokens: splitPromptTags(item.tagEn),
           detail: item.thumbnailUrl ? item.labelZh : item.tagEn,
         })),
       ...bundles,
@@ -931,6 +961,117 @@ const activePhrases = computed(() =>
 )
 const selectedPhrase = computed(() => activePhrases.value.find((item) => item.key === selectedKey.value) ?? null)
 const dragPhrase = computed(() => activePhrases.value.find((item) => item.key === dragKey.value) ?? null)
+const editingTagIndex = ref<number | null>(null)
+const editingTagDraft = ref('')
+const addTagDraft = ref('')
+
+watch(selectedKey, () => {
+  editingTagIndex.value = null
+  editingTagDraft.value = ''
+  addTagDraft.value = ''
+})
+
+function replaceOrderKey(oldKey: string, newKey: string) {
+  if (oldKey === newKey) return
+  const nextOrders: Record<string, string[]> = {}
+  for (const [k, list] of Object.entries(phraseOrders.value)) {
+    nextOrders[k] = list.map((entry) => (entry === oldKey ? newKey : entry))
+  }
+  phraseOrders.value = nextOrders as typeof phraseOrders.value
+}
+
+function updatePhraseTags(key: string, nextTags: string[]) {
+  const cleaned = nextTags.map((t) => t.trim()).filter(Boolean)
+  if (!cleaned.length) {
+    removeDrawerItem(key)
+    return
+  }
+  if (key.startsWith('bundle:')) {
+    const id = key.slice('bundle:'.length)
+    pickedBundles.value = pickedBundles.value.map((item) =>
+      item.id === id ? { ...item, tags: cleaned } : item,
+    )
+    return
+  }
+  if (key.startsWith('modifier:')) {
+    const oldTagEn = key.slice('modifier:'.length)
+    const nextTagEn = cleaned.join(', ')
+    const newKey = `modifier:${nextTagEn}`
+    pickedModifiers.value = pickedModifiers.value.map((item) => {
+      if (item.tagEn !== oldTagEn || (drawerKind.value !== 'all' && item.category !== drawerKind.value)) {
+        return item
+      }
+      return { ...item, tagEn: nextTagEn }
+    })
+    replaceOrderKey(key, newKey)
+    if (selectedKey.value === key) {
+      selectedKey.value = newKey
+    }
+    return
+  }
+  if (key.startsWith('character:')) {
+    const oldTag = key.slice('character:'.length)
+    const nextTag = cleaned.join(', ')
+    const newKey = `character:${nextTag}`
+    pickedCharacters.value = pickedCharacters.value.map((item) =>
+      item.tag === oldTag ? { ...item, tag: nextTag } : item,
+    )
+    replaceOrderKey(key, newKey)
+    if (selectedKey.value === key) {
+      selectedKey.value = newKey
+    }
+    return
+  }
+  if (key.startsWith('artist:')) {
+    const oldTag = key.slice('artist:'.length)
+    const nextTag = cleaned.join(', ')
+    const newKey = `artist:${nextTag}`
+    pickedArtists.value = pickedArtists.value.map((item) =>
+      item.tag === oldTag ? { ...item, tag: nextTag } : item,
+    )
+    replaceOrderKey(key, newKey)
+    if (selectedKey.value === key) {
+      selectedKey.value = newKey
+    }
+  }
+}
+
+function removeSingleTagFromPhrase(phrase: { key: string; tokens: string[] }, index: number) {
+  editingTagIndex.value = null
+  const next = phrase.tokens.filter((_, i) => i !== index)
+  updatePhraseTags(phrase.key, next)
+}
+
+function startEditSingleTag(index: number, current: string) {
+  editingTagIndex.value = index
+  editingTagDraft.value = current.replaceAll('_', ' ')
+}
+
+function cancelEditSingleTag() {
+  editingTagIndex.value = null
+  editingTagDraft.value = ''
+}
+
+function commitEditSingleTag(phrase: { key: string; tokens: string[] }, index: number) {
+  if (editingTagIndex.value !== index) return
+  const parts = splitPromptTags(editingTagDraft.value)
+  editingTagIndex.value = null
+  editingTagDraft.value = ''
+  const next = [...phrase.tokens]
+  if (!parts.length) {
+    next.splice(index, 1)
+  } else {
+    next.splice(index, 1, ...parts)
+  }
+  updatePhraseTags(phrase.key, next)
+}
+
+function addSingleTagsToPhrase(phrase: { key: string; tokens: string[] }) {
+  const parts = splitPromptTags(addTagDraft.value)
+  if (!parts.length) return
+  addTagDraft.value = ''
+  updatePhraseTags(phrase.key, [...phrase.tokens, ...parts])
+}
 
 const phraseEmpty = computed(() => {
   if (drawerKind.value === 'all') {
@@ -4855,6 +4996,49 @@ function scrollChips(event: WheelEvent) {
                   </div>
                 </div>
               </div>
+              <div class="tune-tags">
+                <div class="tune-tags-head">
+                  <span>編輯單一 Tag（{{ selectedPhrase.tokens.length }} 項）</span>
+                  <small>點字修改 · 點 × 刪減</small>
+                </div>
+                <div class="tune-tag-chips">
+                  <span
+                    v-for="(subTag, subIdx) in selectedPhrase.tokens"
+                    :key="`${selectedPhrase.key}-tag-${subIdx}`"
+                    class="tune-tag-chip"
+                    :class="{ editing: editingTagIndex === subIdx }"
+                  >
+                    <input
+                      v-if="editingTagIndex === subIdx"
+                      v-model="editingTagDraft"
+                      class="tune-tag-edit-input"
+                      type="text"
+                      autofocus
+                      @keydown.enter.prevent="commitEditSingleTag(selectedPhrase, subIdx)"
+                      @keydown.escape.prevent="cancelEditSingleTag"
+                      @blur="commitEditSingleTag(selectedPhrase, subIdx)"
+                    >
+                    <template v-else>
+                      <button
+                        type="button"
+                        class="tune-tag-text"
+                        title="點擊編輯此 Tag"
+                        @click="startEditSingleTag(subIdx, subTag)"
+                      >
+                        {{ subTag.replaceAll('_', ' ') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tune-tag-del"
+                        aria-label="刪除此 Tag"
+                        @click="removeSingleTagFromPhrase(selectedPhrase, subIdx)"
+                      >
+                        ×
+                      </button>
+                    </template>
+                  </span>
+                </div>
+              </div>
               <div class="tune-actions">
                 <button type="button" :class="{ on: selectedPhrase.muted }" :aria-pressed="selectedPhrase.muted" @click="setPhraseMuted(selectedPhrase.key, !selectedPhrase.muted)">禁用</button>
                 <button type="button" @click="removeDrawerItem(selectedPhrase.key)">刪除</button>
@@ -4913,21 +5097,50 @@ function scrollChips(event: WheelEvent) {
         >{{ mode.label }}</button>
       </div>
       <div v-if="isAdmin" class="drawer-pixai-actions">
-        <PixaiGeneratePanel :prompt="promptText" :disabled="!promptText" />
-        <RouterLink
+        <div class="studio-target-switch" role="tablist" aria-label="選擇生圖工具">
+          <button
+            type="button"
+            role="tab"
+            :class="{ on: studioTarget === 'pixai' }"
+            :aria-selected="studioTarget === 'pixai'"
+            @click="selectStudioTarget('pixai')"
+          >
+            PixAI
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :class="{ on: studioTarget === 'comfyui' }"
+            :aria-selected="studioTarget === 'comfyui'"
+            @click="selectStudioTarget('comfyui')"
+          >
+            ComfyUI
+          </button>
+        </div>
+
+        <button
           class="pixai-studio-btn"
-          :to="{ path: '/admin/pixai', query: { from: 'basket' } }"
-          @click="writeBasketPrompt(promptText)"
+          type="button"
+          :disabled="!promptText"
+          @click="sendPromptToStudio"
         >
           <span class="pixai-studio-btn-label">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3" y="4" width="18" height="14" rx="2.5" />
               <path d="M8 20h8M12 18v2" />
             </svg>
-            <span>送到生圖工作台</span>
+            <span>{{ studioTarget === 'comfyui' ? '帶入 ComfyUI 工作台' : '帶入 PixAI 工作台' }}</span>
           </span>
           <span class="pixai-studio-arrow" aria-hidden="true">→</span>
-        </RouterLink>
+        </button>
+
+        <div v-if="pendingStudioJump" class="studio-jump-bar" role="status">
+          <span>✓ 已帶入 {{ pendingStudioJump === 'comfyui' ? 'ComfyUI' : 'PixAI' }} 提示詞籃，要跳轉過去嗎？</span>
+          <div class="studio-jump-actions">
+            <button type="button" class="jump-confirm" @click="confirmStudioJump">立即跳轉 →</button>
+            <button type="button" class="jump-stay" @click="dismissStudioJump">留在此頁</button>
+          </div>
+        </div>
       </div>
       <footer class="copy-foot">
         <button
@@ -7499,6 +7712,102 @@ function scrollChips(event: WheelEvent) {
   color: var(--ink-dark);
 }
 
+.tune-tags {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(30, 36, 32, 0.14);
+  display: grid;
+  gap: 8px;
+}
+
+.tune-tags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.tune-tags-head span {
+  font-weight: 600;
+  color: var(--ink-dark);
+}
+
+.tune-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.tune-tag-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.tune-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 999px;
+  background: #fffdf8;
+  padding: 4px 8px 4px 12px;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans TC', sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.tune-tag-chip.editing {
+  padding: 3px 10px;
+  border-color: #c4924a;
+}
+
+.tune-tag-text {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #1e2420;
+  font: inherit;
+  cursor: text;
+  text-align: left;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tune-tag-text:hover {
+  color: #3a4fc4;
+}
+
+.tune-tag-del {
+  border: 0;
+  background: transparent;
+  padding: 0 3px;
+  color: #7c857e;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tune-tag-del:hover {
+  color: #b43c3c;
+}
+
+.tune-tag-edit-input {
+  width: 170px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #1e2420;
+  font: inherit;
+  font-size: 14px;
+}
+
 .tune-actions {
   display: flex;
   gap: 8px;
@@ -7786,6 +8095,78 @@ function scrollChips(event: WheelEvent) {
   display: grid;
   gap: 8px;
   padding: 10px 16px 0;
+}
+
+.studio-target-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border: 1px solid rgba(30, 36, 32, 0.14);
+  border-radius: 999px;
+  background: #f4eee2;
+  gap: 3px;
+}
+
+.studio-target-switch button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #556058;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.studio-target-switch button.on {
+  background: #1e2420;
+  color: #fffdf8;
+}
+
+.pixai-studio-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.studio-jump-bar {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(45, 118, 76, 0.35);
+  border-radius: 12px;
+  background: rgba(45, 118, 76, 0.08);
+  color: #1f5c39;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans TC', sans-serif;
+  font-size: 13px;
+}
+
+.studio-jump-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.studio-jump-actions button {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.jump-confirm {
+  border: 0;
+  background: #1e2420;
+  color: #fffdf8;
+}
+
+.jump-stay {
+  border: 1px solid rgba(30, 36, 32, 0.2);
+  background: #fffdf8;
+  color: #1e2420;
 }
 
 .drawer-stage-banner {

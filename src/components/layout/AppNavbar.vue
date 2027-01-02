@@ -6,10 +6,11 @@ import brandLogo from '@/assets/brand-logo.png'
 import AccountMenu from '../auth/AccountMenu.vue'
 
 const navGroups = [
-  { label: '待審查', items: [{ label: 'About', to: '/about' }] },
+  { label: '待審查', items: [{ label: '導覽', to: '/about' }] },
   { label: '作品區', items: [{ label: '提示詞庫', to: '/prompts' }] },
   { label: '圖片處理', items: [{ label: '我的圖庫', to: '/library' }, { label: '圖片解析', to: '/analyze' }] },
   { label: '展示', items: [{ label: '逐筆繪製', to: '/lab/stroke-paint' }, { label: '立體精裝', to: '/lab/hardcover-book' }] },
+  { label: '助手', items: [{ label: '助手一覽', to: '/assistants' }, { label: 'MuseAI', to: '/assistants#museai' }] },
   { label: '工具', items: [{ label: '記事本', to: '/notes' }] },
 ]
 
@@ -44,9 +45,12 @@ function toggleDropdown(name: string) {
           </button>
           <div class="nav-dropdown">
             <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" @click="closeMenu">{{ item.label }}</RouterLink>
-            <RouterLink v-if="group.label === '圖片處理' && isAdmin" to="/admin#image-conversion" @click="closeMenu">圖片轉換</RouterLink>
+            <RouterLink v-if="group.label === '圖片處理' && isAdmin" to="/admin/image-convert" @click="closeMenu">圖片轉換</RouterLink>
+            <RouterLink v-if="group.label === '展示' && isAdmin" to="/admin/books" @click="closeMenu">3D 書籍外觀</RouterLink>
             <RouterLink v-if="group.label === '工具' && isAdmin" to="/admin/pixai" @click="closeMenu">PixAI 生圖</RouterLink>
-            <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin" @click="closeMenu">後台管理</RouterLink>
+            <RouterLink v-if="group.label === '工具' && isAdmin" to="/admin/comfyui" @click="closeMenu">ComfyUI 生圖</RouterLink>
+            <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin" @click="closeMenu">後台總覽</RouterLink>
+            <RouterLink v-if="group.label === '待審查' && isAdmin" to="/admin/analytics" @click="closeMenu">數據分析</RouterLink>
           </div>
         </div>
       </nav>

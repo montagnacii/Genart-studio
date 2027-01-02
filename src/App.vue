@@ -22,11 +22,12 @@ const isMobilePage = computed(
   () => routeName.value === 'mobile-review' || routeName.value === 'mobile-todos' || route.path.startsWith('/mobile/'),
 )
 const isPixaiStudio = computed(() => routeName.value === 'admin-pixai' || route.path === '/admin/pixai')
+const isComfyuiStudio = computed(() => routeName.value === 'admin-comfyui' || route.path === '/admin/comfyui')
 const showAppChrome = computed(() => {
   if (!routeName.value) {
     return false
   }
-  return !isConservatory.value && !isPromptBench.value && !isBookshelf.value && !isDesk.value && !isPixaiStudio.value
+  return !isConservatory.value && !isPromptBench.value && !isBookshelf.value && !isDesk.value && !isPixaiStudio.value && !isComfyuiStudio.value
 })
 
 watchEffect(() => {

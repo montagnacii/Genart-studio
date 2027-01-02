@@ -34,6 +34,11 @@ const router = createRouter({
       component: () => import('../views/AboutView.vue'),
     },
     {
+      path: '/assistants',
+      name: 'assistants',
+      component: () => import('../views/AssistantsView.vue'),
+    },
+    {
       path: '/library',
       name: 'library',
       component: () => import('../views/LibraryView.vue'),
@@ -85,10 +90,40 @@ const router = createRouter({
       component: () => import('../views/AdminView.vue'),
     },
     {
+      path: '/admin/books',
+      name: 'admin-books',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/AdminBooksView.vue'),
+    },
+    {
+      path: '/admin/image-convert',
+      name: 'admin-image-convert',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/AdminImageConvertView.vue'),
+    },
+    {
+      path: '/admin/analytics',
+      name: 'admin-analytics',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/AdminAnalyticsView.vue'),
+    },
+    {
       path: '/admin/pixai',
       name: 'admin-pixai',
       meta: { requiresAdmin: true },
       component: () => import('../views/PixaiStudioView.vue'),
+    },
+    {
+      path: '/admin/comfyui',
+      name: 'admin-comfyui',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/ComfyuiStudioView.vue'),
+    },
+    {
+      path: '/admin/character-pool',
+      name: 'admin-character-pool',
+      meta: { requiresAdmin: true },
+      component: () => import('../views/AdminCharacterPoolView.vue'),
     },
     {
       path: '/mobile/review',

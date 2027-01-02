@@ -110,14 +110,12 @@ export function snapCustomValue(value: number, min: number, max: number, step: n
 
 export function orderedResolutions(choices: string[]) {
   const modelTiers = ['XL', 'L', 'M']
-  const fallbackTiers = ['1k', '1.5k']
-  const knownModel = choices.filter((item) => modelTiers.includes(item))
-  if (knownModel.length) {
-    return modelTiers.filter((item) => knownModel.includes(item))
+  const fallbackTiers = ['1k', '1.5k', '2k']
+  if (choices.length && choices.every((item) => modelTiers.includes(item))) {
+    return modelTiers.filter((item) => choices.includes(item))
   }
-  const knownFallback = choices.filter((item) => fallbackTiers.includes(item))
-  if (knownFallback.length) {
-    return fallbackTiers.filter((item) => knownFallback.includes(item))
+  if (choices.length && choices.every((item) => fallbackTiers.includes(item))) {
+    return fallbackTiers.filter((item) => choices.includes(item))
   }
   return [...choices]
 }

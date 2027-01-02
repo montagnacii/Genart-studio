@@ -27,6 +27,45 @@ export type PublicCollectionBookResponse = {
   pages: PublicCollectionArtworkPage[]
 }
 
+export type BookCoverPreset = {
+  id: number
+  name: string
+  themeTag: string | null
+  description: string | null
+  spineColor: string
+  frontCoverUrl: string | null
+  spineImageUrl: string | null
+  backCoverUrl: string | null
+  promptTemplate: string | null
+  builtIn: boolean
+  enabled: boolean
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type CreateBookCoverPresetInput = {
+  name: string
+  themeTag?: string
+  description?: string
+  spineColor?: string
+  promptTemplate?: string
+  enabled?: boolean
+}
+
+export type UpdateBookCoverPresetInput = {
+  name?: string
+  themeTag?: string
+  description?: string
+  spineColor?: string
+  promptTemplate?: string
+  enabled?: boolean
+  sortOrder?: number
+  clearFrontCover?: boolean
+  clearSpineImage?: boolean
+  clearBackCover?: boolean
+}
+
 export type ArtworkCollection = {
   id: number
   title: string
@@ -34,6 +73,7 @@ export type ArtworkCollection = {
   description: string | null
   spineColor: string
   coverArtworkId: number | null
+  coverPresetId: number | null
   coverThumbnailUrl: string | null
   frontCoverUrl: string | null
   spineImageUrl: string | null
@@ -53,6 +93,7 @@ export type UpdateBookAppearanceInput = {
   shelfRow?: number
   spineWidth?: number
   isPublic?: boolean
+  coverPresetId?: number | null
   clearFrontCover?: boolean
   clearSpineImage?: boolean
   clearBackCover?: boolean
@@ -64,6 +105,7 @@ export type SaveCollectionInput = {
   description?: string
   spineColor?: string
   coverArtworkId?: number | null
+  coverPresetId?: number | null
   isPublic?: boolean
   artworkIds: number[]
 }
@@ -204,4 +246,68 @@ export function updateCollection(
 
 export function deleteCollection(token: string, id: number): Promise<void> {
   return send(token, `/api/collections/${id}`, { method: 'DELETE' })
+}
+
+export async function listPublicBookCoverPresets(): Promise<BookCoverPreset[]> {
+  let response: Response
+  try {
+    response = await fetch(javaApiUrl('/api/public/book-cover-presets'))
+  } catch {
+    throw new Error('連不到書皮服務。請確認 Java API 已在 8080 埠啟動。')
+  }
+  let payload: ApiResponse<BookCoverPreset[]> | null = null
+  try {
+    payload = (await response.json()) as ApiResponse<BookCoverPreset[]>
+  } catch {
+    payload = null
+  }
+  if (!response.ok || !payload?.success || !Array.isArray(payload.data)) {
+    throw new Error(payload?.message || `平台書皮載入失敗（${response.status}）`)
+  }
+  return payload.data
+}
+
+export function listAdminBookCoverPresets(token: string): Promise<BookCoverPreset[]> {
+  return send(token, '/api/admin/book-cover-presets')
+}
+
+export function createBookCoverPreset(
+  token: string,
+  input: CreateBookCoverPresetInput,
+): Promise<BookCoverPreset> {
+  return send(token, '/api/admin/book-cover-presets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateBookCoverPreset(
+  token: string,
+  id: number,
+  input: UpdateBookCoverPresetInput,
+): Promise<BookCoverPreset> {
+  return send(token, `/api/admin/book-cover-presets/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export function uploadBookCoverPresetTexture(
+  token: string,
+  id: number,
+  part: 'front' | 'spine' | 'back',
+  file: File,
+): Promise<BookCoverPreset> {
+  const body = new FormData()
+  body.append('file', file)
+  return send(token, `/api/admin/book-cover-presets/${id}/texture?part=${encodeURIComponent(part)}`, {
+    method: 'POST',
+    body,
+  })
+}
+
+export function deleteBookCoverPreset(token: string, id: number): Promise<void> {
+  return send(token, `/api/admin/book-cover-presets/${id}`, { method: 'DELETE' })
 }

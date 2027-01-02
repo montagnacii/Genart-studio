@@ -4,6 +4,7 @@ import {
   ARTIST_CATEGORY_COLORS,
   artistCategoryColor,
   listCatalog,
+  updateCatalogTagRestricted,
   type ArtistCategory,
   type LensTag,
 } from '@/api/promptLibraryApi'
@@ -24,7 +25,7 @@ const emit = defineEmits<{
   toggle: [tag: LensTag, event?: Event]
 }>()
 
-const { token, openLogin, user } = useAuth()
+const { token, openLogin, user, isAdmin } = useAuth()
 const pageSizes = [25, 50, 100] as const
 const groups = ref<{ group: string; tags: LensTag[] }[]>([])
 const hiddenCount = ref(0)
@@ -35,9 +36,19 @@ const pageSize = ref<(typeof pageSizes)[number]>(25)
 const loading = ref(false)
 const error = ref('')
 const copiedKey = ref('')
+const savingRestrictedIds = ref<number[]>([])
 const preview = ref<LensTag | null>(null)
 const COMPOUND_EXPRESSION_GROUP = '精選複合表情'
+const COMPOUND_OUTFIT_GROUP = '套裝'
 const COMPOUND_EXPRESSION_ORIGIN_URL = '/files/catalog-previews/expression/compound-origin.webp'
+
+function isCompoundGroup(group: string) {
+  return group === COMPOUND_EXPRESSION_GROUP || group === COMPOUND_OUTFIT_GROUP
+}
+
+function isOutfitTag(tag: LensTag) {
+  return props.categoryType === 'clothing' && tag.group === COMPOUND_OUTFIT_GROUP
+}
 const previewCompareOrigin = computed(() => (
   props.categoryType === 'expression' && preview.value?.group === COMPOUND_EXPRESSION_GROUP
     ? resolveThumbnailUrl(COMPOUND_EXPRESSION_ORIGIN_URL)
@@ -133,7 +144,7 @@ const visible = computed(() => {
       if (folderId && !inFolder(tag.tagEn, folderId)) {
         return false
       }
-      if (tag.group !== '精選複合表情' && (tag.popularity ?? 0) < minPopularity.value) {
+      if (!isCompoundGroup(tag.group) && (tag.popularity ?? 0) < minPopularity.value) {
         return false
       }
       if (!needle) {
@@ -150,7 +161,7 @@ const groupCounts = computed(() => {
     id: group.group,
     label: group.group,
     count: group.tags.filter((tag) => {
-      if (tag.group !== '精選複合表情' && (tag.popularity ?? 0) < minPopularity.value) {
+      if (!isCompoundGroup(tag.group) && (tag.popularity ?? 0) < minPopularity.value) {
         return false
       }
       if (!needle) {
@@ -295,6 +306,44 @@ function agreeReveal() {
   persistProtect()
 }
 
+async function toggleRestricted(tag: LensTag) {
+  if (!isAdmin.value || !token.value || savingRestrictedIds.value.includes(tag.id)) {
+    return
+  }
+  const nextRestricted = !tag.restricted
+  savingRestrictedIds.value = [...savingRestrictedIds.value, tag.id]
+  error.value = ''
+  try {
+    const updated = await updateCatalogTagRestricted(token.value, tag.id, nextRestricted)
+    if (protect.value && updated.restricted) {
+      groups.value = groups.value
+        .map((group) => ({
+          ...group,
+          tags: group.tags.filter((item) => item.id !== tag.id),
+        }))
+        .filter((group) => group.tags.length > 0)
+      hiddenCount.value += 1
+      if (preview.value?.id === tag.id) {
+        preview.value = null
+      }
+    } else {
+      groups.value = groups.value.map((group) => ({
+        ...group,
+        tags: group.tags.map((item) => (
+          item.id === tag.id ? { ...item, restricted: updated.restricted } : item
+        )),
+      }))
+      if (preview.value?.id === tag.id) {
+        preview.value = { ...preview.value, restricted: updated.restricted }
+      }
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '更新限制級標註失敗'
+  } finally {
+    savingRestrictedIds.value = savingRestrictedIds.value.filter((id) => id !== tag.id)
+  }
+}
+
 function toggleFavorite(tag: LensTag) {
   if (!token.value) {
     openLogin()
@@ -316,9 +365,10 @@ function openFolder(tag: LensTag, event: MouseEvent) {
     return
   }
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const popWidth = 240
   menuPos.value = {
     top: rect.bottom + 8,
-    left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
+    left: Math.max(8, Math.min(rect.right - popWidth, window.innerWidth - popWidth - 8)),
   }
   menuTag.value = tag.tagEn
 }
@@ -600,7 +650,7 @@ defineExpose({
           <div class="frame">
             <LibraryThumb
               :src="hasThumb(tag.previewUrl) ? resolveThumbnailUrl(tag.previewUrl) : ''"
-              :alt="promptText(tag)"
+              :alt="isOutfitTag(tag) ? (tag.labelZh || promptText(tag)) : promptText(tag)"
               :subtitle="tag.labelZh || promptText(tag)"
             />
             <button class="ov-full edge lower" type="button" aria-label="預覽" @click.stop="preview = tag">
@@ -634,9 +684,26 @@ defineExpose({
           </div>
           <div class="meta">
             <div>
-              <strong :title="tag.tagEn">{{ promptText(tag) }}</strong>
-              <span>{{ tag.labelZh }}<template v-if="(tag.popularity ?? 0) > 0"> · {{ (tag.popularity ?? 0).toLocaleString() }}</template></span>
+              <strong :title="isOutfitTag(tag) ? (tag.labelZh || tag.tagEn) : tag.tagEn">
+                {{ isOutfitTag(tag) ? (tag.labelZh || promptText(tag)) : promptText(tag) }}
+              </strong>
+              <span :title="isOutfitTag(tag) ? promptText(tag) : undefined">
+                <template v-if="isOutfitTag(tag)">{{ promptText(tag) }}</template>
+                <template v-else>{{ tag.labelZh }}<template v-if="(tag.popularity ?? 0) > 0"> · {{ (tag.popularity ?? 0).toLocaleString() }}</template></template>
+              </span>
             </div>
+            <button
+              v-if="isAdmin"
+              type="button"
+              class="restricted-toggle"
+              :class="{ on: Boolean(tag.restricted) }"
+              :disabled="savingRestrictedIds.includes(tag.id)"
+              :aria-pressed="Boolean(tag.restricted)"
+              :title="tag.restricted ? '目前為限制級，點擊取消限制級標註' : '目前為一般標籤，點擊標註為限制級'"
+              @click.stop="toggleRestricted(tag)"
+            >
+              {{ savingRestrictedIds.includes(tag.id) ? '…' : '18+' }}
+            </button>
           </div>
         </article>
       </div>
@@ -691,8 +758,8 @@ defineExpose({
           <LibraryThumb src="" :alt="promptText(preview)" :subtitle="preview.labelZh || promptText(preview)" />
         </div>
         <figcaption>
-          <strong>{{ promptText(preview) }}</strong>
-          <span>{{ preview.labelZh }}</span>
+          <strong>{{ isOutfitTag(preview) ? (preview.labelZh || promptText(preview)) : promptText(preview) }}</strong>
+          <span>{{ isOutfitTag(preview) ? promptText(preview) : preview.labelZh }}</span>
         </figcaption>
         <div class="actions bar">
           <button type="button" @click="copyTag(preview)">複製 Prompt</button>
@@ -1312,8 +1379,48 @@ defineExpose({
 }
 
 .meta > div {
+  flex: 1;
   min-width: 0;
-  width: 100%;
+}
+
+.restricted-toggle {
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding: 2px 7px;
+  border: 1px solid #c4b39a;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.85);
+  color: #6b7280;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.restricted-toggle:hover:not(:disabled) {
+  border-color: #b91c1c;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.restricted-toggle.on {
+  border-color: #991b1b;
+  background: #b91c1c;
+  color: #fff;
+}
+
+.restricted-toggle.on:hover:not(:disabled) {
+  border-color: #7f1d1d;
+  background: #991b1b;
+  color: #fff;
+}
+
+.restricted-toggle:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .meta strong {
@@ -1437,37 +1544,65 @@ defineExpose({
 .folder-pop {
   position: fixed;
   z-index: 25;
-  width: 220px;
+  width: 240px;
+  box-sizing: border-box;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   border: 1px solid #d6c4a8;
   border-radius: 12px;
   background: #fff8ee;
   padding: 10px;
+  box-shadow: 0 10px 24px rgba(30, 36, 32, 0.12);
+}
+
+.folder-pop button {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.folder-pop button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .folder-pop i {
   display: inline-block;
+  flex-shrink: 0;
   width: 10px;
   height: 10px;
   border-radius: 99px;
 }
 
+.folder-pop em {
+  flex-shrink: 0;
+  font-style: normal;
+}
+
 .folder-pop form {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
+  min-width: 0;
 }
 
 .folder-pop form button {
   width: auto;
   justify-content: center;
+  padding: 6px 10px;
   white-space: nowrap;
 }
 
 .folder-pop input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   border: 1px solid #c4b39a;
   border-radius: 8px;
+  background: #fffdf8;
   padding: 6px 8px;
   color: #111827;
   font: inherit;
