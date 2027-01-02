@@ -540,11 +540,34 @@ onUnmounted(() => {
 .preset-strip {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+  align-content: start;
   gap: 0.55rem;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 0.45rem;
+  border: 1px solid rgba(30, 36, 32, 0.12);
+  border-radius: 12px;
+  background: rgba(246, 242, 234, 0.55);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 114, 45, 0.45) transparent;
+}
+
+.preset-strip::-webkit-scrollbar {
+  width: 6px;
+}
+
+.preset-strip::-webkit-scrollbar-thumb {
+  background: rgba(156, 114, 45, 0.4);
+  border-radius: 999px;
+}
+
+.preset-strip::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .preset-card {
   display: grid;
+  align-content: start;
   gap: 0.25rem;
   padding: 0.35rem;
   border: 2px solid rgba(30, 36, 32, 0.12);
@@ -571,6 +594,10 @@ onUnmounted(() => {
 }
 
 .preset-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 0.74rem;
   font-weight: 700;
   line-height: 1.25;

@@ -9,11 +9,13 @@ import {
   fetchComfyUiLoraCatalog,
   fetchComfyUiModelCatalog,
   fetchComfyUiOptions,
+  getMuseEngineStatus,
   inspectWorkflowNodes,
   interruptComfyUi,
   openComfyUiOutputLocation,
   pingComfyUi,
   queueComfyUiPrompt,
+  updateMuseEngine,
   type ComfyUiConnectionMode,
   type ComfyUiLoraCatalogItem,
   type ComfyUiModelCatalogItem,
@@ -25,6 +27,8 @@ import {
   type EditableReceiverNode,
   type EditableSamplerNode,
   type EditableTextNode,
+  type MuseEngineStatus,
+  type MuseGenerationEngine,
   type StandardLoraItem,
 } from '@/api/comfyuiApi'
 import {
@@ -1425,6 +1429,36 @@ function formatBatchDate(raw: string): string {
   })
 }
 
+const museEngine = ref<MuseEngineStatus | null>(null)
+const museEngineBusy = ref(false)
+const museEngineNote = ref('')
+
+async function loadMuseEngine() {
+  if (!token.value) return
+  try {
+    museEngine.value = await getMuseEngineStatus(token.value)
+  } catch {
+    // 忽略尚未部署新版後端時的暫時失敗
+  }
+}
+
+async function switchMuseEngine(next: MuseGenerationEngine) {
+  if (!token.value || museEngineBusy.value || museEngine.value?.engine === next) return
+  museEngineBusy.value = true
+  museEngineNote.value = ''
+  try {
+    museEngine.value = await updateMuseEngine(token.value, next)
+    museEngineNote.value =
+      next === 'COMFYUI'
+        ? '已切換為 ComfyUI 本機領工模式（MuseAI 新送來的 Prompt 不會再扣 PixAI 點數）'
+        : '已切換為 PixAI 雲端自動生成模式'
+  } catch (error) {
+    museEngineNote.value = error instanceof Error ? error.message : '切換引擎失敗'
+  } finally {
+    museEngineBusy.value = false
+  }
+}
+
 onMounted(() => {
   if (route.query.from === 'basket') {
     const basket = readBasketPrompt().trim()
@@ -1438,6 +1472,7 @@ onMounted(() => {
   }
   void checkConnection()
   void loadSavedDraftHistory()
+  void loadMuseEngine()
   document.documentElement.classList.add('pixai-no-scrollbar')
 })
 
@@ -1525,6 +1560,36 @@ onUnmounted(() => {
         <RouterLink class="topbar-btn topbar-link" to="/admin/pixai">PixAI 工作台</RouterLink>
       </div>
     </header>
+
+    <div v-if="museEngine" class="muse-engine-bar">
+      <div class="muse-engine-left">
+        <span class="muse-engine-label">MuseAI 每日主題生圖引擎</span>
+        <div class="conn-mode-switch" role="group" aria-label="MuseAI 生成引擎">
+          <button
+            class="conn-mode-btn"
+            :class="{ active: museEngine.engine === 'PIXAI' }"
+            type="button"
+            :disabled="museEngineBusy"
+            @click="switchMuseEngine('PIXAI')"
+          >
+            PixAI（雲端自動）
+          </button>
+          <button
+            class="conn-mode-btn"
+            :class="{ active: museEngine.engine === 'COMFYUI' }"
+            type="button"
+            :disabled="museEngineBusy"
+            @click="switchMuseEngine('COMFYUI')"
+          >
+            ComfyUI（本機領工）
+          </button>
+        </div>
+        <span v-if="museEngine.pendingComfyCount > 0" class="muse-queue-badge">
+          待本機領工：{{ museEngine.pendingComfyCount }} 筆
+        </span>
+      </div>
+      <span v-if="museEngineNote" class="muse-engine-note">{{ museEngineNote }}</span>
+    </div>
 
     <p v-if="pingState && !pingState.connected && pingState.error" class="top-error" role="alert">
       {{ pingState.error }}
@@ -2448,6 +2513,44 @@ onUnmounted(() => {
   color: #ff9b8e;
   font-size: 0.8rem;
   border-bottom: 1px solid rgba(255, 155, 142, 0.22);
+}
+
+.muse-engine-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.42rem 1.1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.8rem;
+}
+
+.muse-engine-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.muse-engine-label {
+  color: rgba(244, 241, 234, 0.78);
+  font-weight: 600;
+}
+
+.muse-queue-badge {
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(229, 185, 107, 0.18);
+  color: #f3cf86;
+  font-weight: 600;
+  font-size: 0.76rem;
+}
+
+.muse-engine-note {
+  color: #9be0ba;
+  font-size: 0.78rem;
 }
 
 /* Three-Column Studio Shell */

@@ -859,3 +859,23 @@ export function inspectWorkflowNodes(workflow: ComfyUiWorkflowGraph): {
 
   return { receiverNode, textNodes, samplerNodes, latentNodes }
 }
+
+export type MuseGenerationEngine = 'PIXAI' | 'COMFYUI'
+
+export type MuseEngineStatus = {
+  engine: MuseGenerationEngine
+  pendingComfyCount: number
+  updatedAt: string | null
+}
+
+export function getMuseEngineStatus(token: string): Promise<MuseEngineStatus> {
+  return sendComfy<MuseEngineStatus>(token, '/api/admin/muse-engine')
+}
+
+export function updateMuseEngine(token: string, engine: MuseGenerationEngine): Promise<MuseEngineStatus> {
+  return sendComfy<MuseEngineStatus>(token, '/api/admin/muse-engine', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine }),
+  })
+}

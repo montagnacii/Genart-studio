@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import {
   createBookCoverPreset,
   deleteBookCoverPreset,
@@ -25,59 +24,6 @@ const SPINE_COLORS = [
   { hex: '#9c722d', name: '燙金琥珀' },
 ]
 
-const PROMPT_STYLE_PRESETS = [
-  {
-    label: '歐式古董皮革',
-    surface: 'aged dark chestnut leather surface, ornate gold foil corner filigree border, subtle blind-debossed frame',
-    background: 'deep warm walnut brown background, subtle parchment wear',
-  },
-  {
-    label: '溫室植物標本',
-    surface: 'emerald linen bookcloth texture, delicate botanical gold leaf border, pressed fern motif',
-    background: 'dark conservatory pine green background, matte woven fabric grain',
-  },
-  {
-    label: '夜讀燙金星象',
-    surface: 'midnight navy velvet hardcover texture, celestial astrolabe and brass constellation frame',
-    background: 'deep indigo starry dusk background, fine antique paper texture',
-  },
-  {
-    label: '絲絨酒紅典藏',
-    surface: 'burgundy velvet hardcover board, baroque gold embossed corner ornaments, classic archival frame',
-    background: 'rich crimson wine red background, soft fabric sheen',
-  },
-  {
-    label: '和風布面手帖',
-    surface: 'traditional Japanese indigo woven linen texture, minimalist gold cloud line border, subtle washi fiber',
-    background: 'soft Prussian blue and silver-flecked handmade paper background',
-  },
-]
-
-const PART_SPECS = {
-  front: {
-    label: '封面／封底（Front & Back Cover）',
-    size: '1024 × 1536（2:3 直式）',
-    ratio: '2:3',
-    framing: 'flat orthographic front view of a single hardcover book front cover texture, full bleed edge-to-edge, clean blank center panel for title',
-  },
-  spine: {
-    label: '書脊（Spine）',
-    size: '512 × 2048（1:4 細長直式）',
-    ratio: '1:4',
-    framing: 'flat orthographic front view of a vertical hardcover book spine texture, five horizontal raised leather bands, symmetrical gold ornamental dividers, full bleed edge-to-edge',
-  },
-  page: {
-    label: '內頁紙張（Inner Page）',
-    size: '1024 × 1536（2:3 直式）',
-    ratio: '2:3',
-    framing: 'seamless flat top-down scan of a completely blank antique book paper texture, subtle natural paper fibers, uniform soft lighting, no text, no borders',
-  },
-} as const
-
-const NEGATIVE_PROMPT_SAMPLE =
-  'text, letters, typography, watermark, signature, 3d perspective, angled book, hands, table, shadows outside border, mockup, blurry, lowres'
-
-const router = useRouter()
 const { token } = useAuth()
 
 const activeTab = ref<'presets' | 'books'>('presets')
@@ -103,14 +49,6 @@ const newEnabled = ref(true)
 const editName = ref('')
 const editThemeTag = ref('')
 const editDescription = ref('')
-const editPromptTemplate = ref('')
-
-// Prompt 生成範例格式器
-const promptPart = ref<'front' | 'spine' | 'page'>('front')
-const promptSurface = ref(PROMPT_STYLE_PRESETS[0]!.surface)
-const promptBackground = ref(PROMPT_STYLE_PRESETS[0]!.background)
-const promptExtra = ref('')
-const copiedKey = ref('')
 
 const selectedPreset = computed(
   () => presets.value.find((item) => item.id === selectedPresetId.value) ?? null,
@@ -120,30 +58,16 @@ const selectedBook = computed(
   () => collections.value.find((item) => item.id === selectedBookId.value) ?? null,
 )
 
-const generatedPrompt = computed(() => {
-  const spec = PART_SPECS[promptPart.value]
-  const segments = [
-    spec.framing,
-    promptSurface.value.trim(),
-    promptBackground.value.trim(),
-    promptExtra.value.trim(),
-    `even flat studio lighting, seamless high-detail bookbinding texture map, no text, no watermark, aspect ratio ${spec.ratio}`,
-  ].filter(Boolean)
-  return segments.join(', ')
-})
-
 watch(selectedPreset, (preset) => {
   if (!preset) {
     editName.value = ''
     editThemeTag.value = ''
     editDescription.value = ''
-    editPromptTemplate.value = ''
     return
   }
   editName.value = preset.name
   editThemeTag.value = preset.themeTag ?? ''
   editDescription.value = preset.description ?? ''
-  editPromptTemplate.value = preset.promptTemplate ?? ''
 })
 
 function resolvePresetImage(url: string | null | undefined, fallback: string): string {
@@ -206,7 +130,6 @@ async function onCreatePreset() {
       themeTag: newThemeTag.value.trim() || undefined,
       description: newDescription.value.trim() || undefined,
       spineColor: newSpineColor.value,
-      promptTemplate: generatedPrompt.value,
       enabled: newEnabled.value,
     })
     presets.value = [...presets.value, created]
@@ -238,7 +161,6 @@ async function savePresetMeta() {
       name: trimmed,
       themeTag: editThemeTag.value.trim(),
       description: editDescription.value.trim(),
-      promptTemplate: editPromptTemplate.value.trim(),
     })
     replacePreset(updated)
     statusText.value = `已儲存書皮「${updated.name}」的設定`
@@ -306,39 +228,6 @@ async function onDeletePreset() {
   }
 }
 
-function applyStylePreset(style: (typeof PROMPT_STYLE_PRESETS)[number]) {
-  promptSurface.value = style.surface
-  promptBackground.value = style.background
-}
-
-async function copyText(key: string, text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copiedKey.value = key
-    window.setTimeout(() => {
-      if (copiedKey.value === key) copiedKey.value = ''
-    }, 1600)
-  } catch {
-    errorText.value = '無法存取剪貼簿，請手動複製'
-  }
-}
-
-async function saveGeneratedPromptToPreset() {
-  if (!selectedPreset.value) return
-  editPromptTemplate.value = generatedPrompt.value
-  await patchPreset({ promptTemplate: generatedPrompt.value }, `已將目前 Prompt 範本存回「${selectedPreset.value.name}」`)
-}
-
-function openInStudio(target: 'pixai' | 'comfyui') {
-  void router.push({
-    path: target === 'pixai' ? '/admin/pixai' : '/admin/comfyui',
-    query: {
-      prompt: generatedPrompt.value,
-      negative: NEGATIVE_PROMPT_SAMPLE,
-    },
-  })
-}
-
 async function patchSelectedBook(patch: Parameters<typeof updateBookAppearance>[2], message: string) {
   if (!token.value || !selectedBook.value) return
   busyPart.value = 'book-meta'
@@ -387,7 +276,7 @@ onMounted(() => {
         <p class="panel-kicker">3D Library Books</p>
         <h2>3D 書籍外觀設計</h2>
         <p class="panel-desc">
-          管理平台提供給用戶選用的 3D 書皮外觀庫（含標準貼圖尺寸與 Prompt 生成範例格式），並可針對已公開的作品集微調書架位置與外觀。
+          管理平台提供給用戶選用的 3D 書皮外觀庫，並可針對已公開的作品集微調書架位置與外觀。
         </p>
       </div>
       <div class="head-actions">
@@ -472,23 +361,25 @@ onMounted(() => {
             </button>
           </form>
 
-          <button
-            v-for="preset in presets"
-            :key="preset.id"
-            class="book-row"
-            :class="{ active: selectedPresetId === preset.id }"
-            type="button"
-            @click="selectedPresetId = preset.id; statusText = ''; errorText = ''"
-          >
-            <span class="swatch-bar" :style="{ background: preset.spineColor || '#8d5a3c' }"></span>
-            <div class="row-info">
-              <strong>{{ preset.name }}</strong>
-              <span>{{ preset.themeTag || '未分類' }}{{ preset.builtIn ? ' · 內建' : '' }}</span>
-            </div>
-            <span class="row-state" :class="preset.enabled ? 'pub' : 'priv'">
-              {{ preset.enabled ? '開放選用' : '僅後台' }}
-            </span>
-          </button>
+          <div class="book-list-scroll">
+            <button
+              v-for="preset in presets"
+              :key="preset.id"
+              class="book-row"
+              :class="{ active: selectedPresetId === preset.id }"
+              type="button"
+              @click="selectedPresetId = preset.id; statusText = ''; errorText = ''"
+            >
+              <span class="swatch-bar" :style="{ background: preset.spineColor || '#8d5a3c' }"></span>
+              <div class="row-info">
+                <strong>{{ preset.name }}</strong>
+                <span>{{ preset.themeTag || '未分類' }}{{ preset.builtIn ? ' · 內建' : '' }}</span>
+              </div>
+              <span class="row-state" :class="preset.enabled ? 'pub' : 'priv'">
+                {{ preset.enabled ? '開放' : '僅後台' }}
+              </span>
+            </button>
+          </div>
         </aside>
 
         <div v-if="selectedPreset" class="editor-stage">
@@ -504,12 +395,12 @@ onMounted(() => {
               </label>
             </div>
             <label class="field">
-              <span>外觀簡介（會顯示給選用此書皮的用戶看）</span>
+              <span>外觀簡介</span>
               <textarea v-model="editDescription" rows="2" maxlength="1000"></textarea>
             </label>
             <div class="meta-actions">
               <div class="control-inline">
-                <span class="control-label">搭配書脊底色</span>
+                <span class="control-label">書脊底色</span>
                 <div class="swatches">
                   <button
                     v-for="c in SPINE_COLORS"
@@ -525,25 +416,25 @@ onMounted(() => {
               </div>
               <div class="meta-buttons">
                 <button
-                  class="seg-btn"
+                  class="compact-btn"
                   :class="{ on: selectedPreset.enabled }"
                   type="button"
                   :disabled="busyPart !== null"
                   @click="patchPreset({ enabled: !selectedPreset.enabled }, selectedPreset.enabled ? '已關閉用戶選用' : '已開放給一般用戶選用')"
                 >
-                  {{ selectedPreset.enabled ? '已開放用戶選用' : '目前僅後台可見（點此開放）' }}
+                  {{ selectedPreset.enabled ? '已開放' : '僅後台' }}
                 </button>
                 <button
-                  class="button button-primary"
+                  class="compact-btn primary"
                   type="button"
                   :disabled="busyPart !== null"
                   @click="savePresetMeta"
                 >
-                  儲存主題資訊
+                  儲存
                 </button>
                 <button
                   v-if="!selectedPreset.builtIn"
-                  class="danger-btn"
+                  class="compact-btn danger"
                   type="button"
                   :disabled="busyPart !== null"
                   @click="onDeletePreset"
@@ -558,8 +449,8 @@ onMounted(() => {
             <div class="tex-card">
               <div class="tex-head">
                 <div>
-                  <h3>封面／封底（Front &amp; Back）</h3>
-                  <span class="size-hint">標準 1024 × 1536（2:3，封面與封底共用）</span>
+                  <h3>封面／封底</h3>
+                  <span class="size-hint">1024 × 1536 · 2:3</span>
                 </div>
                 <button
                   v-if="selectedPreset.frontCoverUrl && !selectedPreset.frontCoverUrl.startsWith('/conservatory/')"
@@ -578,15 +469,15 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onPresetTextureFile('front', $event)">
-                <span>{{ busyPart === 'preset-front' ? '上傳中…' : '上傳／替換封面貼圖' }}</span>
+                <span>{{ busyPart === 'preset-front' ? '上傳中…' : '更換封面' }}</span>
               </label>
             </div>
 
             <div class="tex-card">
               <div class="tex-head">
                 <div>
-                  <h3>書脊（Spine）</h3>
-                  <span class="size-hint">標準 512 × 2048（1:4）</span>
+                  <h3>書脊</h3>
+                  <span class="size-hint">512 × 2048 · 1:4</span>
                 </div>
                 <button
                   v-if="selectedPreset.spineImageUrl && !selectedPreset.spineImageUrl.startsWith('/conservatory/')"
@@ -605,15 +496,15 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onPresetTextureFile('spine', $event)">
-                <span>{{ busyPart === 'preset-spine' ? '上傳中…' : '上傳／替換書脊貼圖' }}</span>
+                <span>{{ busyPart === 'preset-spine' ? '上傳中…' : '更換書脊' }}</span>
               </label>
             </div>
 
             <div class="tex-card">
               <div class="tex-head">
                 <div>
-                  <h3>內頁紙張（Inner Page）</h3>
-                  <span class="size-hint">標準 1024 × 1536（2:3）</span>
+                  <h3>內頁紙張</h3>
+                  <span class="size-hint">1024 × 1536 · 2:3</span>
                 </div>
                 <button
                   v-if="selectedPreset.pageImageUrl && !selectedPreset.pageImageUrl.startsWith('/conservatory/')"
@@ -632,84 +523,8 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onPresetTextureFile('page', $event)">
-                <span>{{ busyPart === 'preset-page' ? '上傳中…' : '上傳／替換內頁紙張' }}</span>
+                <span>{{ busyPart === 'preset-page' ? '上傳中…' : '更換內頁' }}</span>
               </label>
-            </div>
-          </div>
-
-          <!-- Prompt 生成範例格式器 -->
-          <div class="prompt-builder">
-            <div class="builder-head">
-              <div>
-                <p class="panel-kicker">Prompt Blueprint</p>
-                <h3>同尺寸書皮 Prompt 生成範例格式（可自由替換背景與材質）</h3>
-              </div>
-              <div class="seg-row">
-                <button
-                  v-for="(spec, key) in PART_SPECS"
-                  :key="key"
-                  class="seg-btn"
-                  :class="{ on: promptPart === key }"
-                  type="button"
-                  @click="promptPart = key"
-                >
-                  {{ key === 'front' ? '封面 2:3' : key === 'spine' ? '書脊 1:4' : '內頁 2:3' }}
-                </button>
-              </div>
-            </div>
-
-            <p class="builder-spec">
-              目前規格：<strong>{{ PART_SPECS[promptPart].label }}</strong> · 建議尺寸 <strong>{{ PART_SPECS[promptPart].size }}</strong>（正面平視無透視，方便同尺寸自由替換背景）
-            </p>
-
-            <div class="style-chips">
-              <span class="control-label">快速套用風格基底：</span>
-              <button
-                v-for="style in PROMPT_STYLE_PRESETS"
-                :key="style.label"
-                class="chip-btn"
-                type="button"
-                @click="applyStylePreset(style)"
-              >
-                {{ style.label }}
-              </button>
-            </div>
-
-            <div class="builder-fields">
-              <label class="field">
-                <span>材質與邊框紋飾（Surface & Border）</span>
-                <input v-model="promptSurface" type="text">
-              </label>
-              <label class="field">
-                <span>可替換背景與色調（Replaceable Background）</span>
-                <input v-model="promptBackground" type="text" placeholder="例如：midnight forest emerald background, subtle gold dust">
-              </label>
-              <label class="field">
-                <span>額外主題元素（選填）</span>
-                <input v-model="promptExtra" type="text" placeholder="例如：pressed rose emblem, antique brass corner clasps">
-              </label>
-            </div>
-
-            <div class="prompt-output">
-              <div class="output-head">
-                <span class="control-label">生成用正向 Prompt（Positive）</span>
-                <div class="output-actions">
-                  <button class="text-link" type="button" @click="copyText('pos', generatedPrompt)">
-                    {{ copiedKey === 'pos' ? '已複製 ✓' : '複製 Prompt' }}
-                  </button>
-                  <button class="text-link" type="button" @click="copyText('neg', NEGATIVE_PROMPT_SAMPLE)">
-                    {{ copiedKey === 'neg' ? '已複製負向 ✓' : '複製建議 Negative' }}
-                  </button>
-                  <button class="text-link" type="button" :disabled="busyPart !== null" @click="saveGeneratedPromptToPreset">
-                    存回此書皮紀錄
-                  </button>
-                </div>
-              </div>
-              <pre class="prompt-code">{{ generatedPrompt }}</pre>
-              <div class="studio-launch">
-                <button class="seg-btn on" type="button" @click="openInStudio('pixai')">帶入 PixAI 生圖 →</button>
-                <button class="seg-btn" type="button" @click="openInStudio('comfyui')">帶入 ComfyUI 生圖 →</button>
-              </div>
             </div>
           </div>
         </div>
@@ -724,53 +539,60 @@ onMounted(() => {
 
       <div v-else class="designer-layout">
         <aside class="book-list">
-          <button
-            v-for="col in collections"
-            :key="col.id"
-            class="book-row"
-            :class="{ active: selectedBookId === col.id }"
-            type="button"
-            @click="selectedBookId = col.id; statusText = ''; errorText = ''"
-          >
-            <span class="swatch-bar" :style="{ background: col.spineColor || '#2d5a43' }"></span>
-            <div class="row-info">
-              <strong>{{ col.title }}</strong>
-              <span>{{ col.volumeLabel || '未設卷號' }} · {{ col.artworkCount }} 頁</span>
-            </div>
-            <span class="row-state" :class="col.isPublic ? 'pub' : 'priv'">
-              {{ col.isPublic ? '書架公開' : '私密' }}
-            </span>
-          </button>
+          <div class="book-list-scroll">
+            <button
+              v-for="col in collections"
+              :key="col.id"
+              class="book-row"
+              :class="{ active: selectedBookId === col.id }"
+              type="button"
+              @click="selectedBookId = col.id; statusText = ''; errorText = ''"
+            >
+              <span class="swatch-bar" :style="{ background: col.spineColor || '#2d5a43' }"></span>
+              <div class="row-info">
+                <strong>{{ col.title }}</strong>
+                <span>{{ col.volumeLabel || '未設卷號' }} · {{ col.artworkCount }} 頁</span>
+              </div>
+              <span class="row-state" :class="col.isPublic ? 'pub' : 'priv'">
+                {{ col.isPublic ? '公開' : '私密' }}
+              </span>
+            </button>
+          </div>
         </aside>
 
         <div v-if="selectedBook" class="editor-stage">
           <div class="controls-grid">
             <div class="control-block">
-              <span class="control-label">一鍵套用平台書皮外觀</span>
-              <div class="preset-apply-row">
-                <button
-                  v-for="preset in presets"
-                  :key="preset.id"
-                  class="seg-btn"
-                  :class="{ on: selectedBook.coverPresetId === preset.id }"
-                  type="button"
-                  :disabled="busyPart !== null"
-                  @click="patchSelectedBook({ coverPresetId: preset.id }, `已為「${selectedBook.title}」套用書皮：${preset.name}`)"
-                >
-                  {{ preset.name }}
-                </button>
-              </div>
+              <span class="control-label">套用平台書皮外觀</span>
+              <select
+                class="preset-select"
+                :value="selectedBook.coverPresetId ?? ''"
+                :disabled="busyPart !== null"
+                @change="(e) => {
+                  const raw = (e.target as HTMLSelectElement).value
+                  if (!raw) return
+                  const id = Number(raw)
+                  const hit = presets.find((p) => p.id === id)
+                  if (hit) patchSelectedBook({ coverPresetId: id }, `已為「${selectedBook!.title}」套用書皮：${hit.name}`)
+                }"
+              >
+                <option value="" disabled>選擇書皮外觀…</option>
+                <option v-for="preset in presets" :key="preset.id" :value="preset.id">
+                  {{ preset.name }}{{ preset.themeTag ? `（${preset.themeTag}）` : '' }}
+                </option>
+              </select>
             </div>
 
             <div class="control-block">
               <span class="control-label">書架上架狀態</span>
               <button
-                class="button button-secondary"
+                class="compact-btn"
+                :class="{ on: selectedBook.isPublic }"
                 type="button"
                 :disabled="busyPart !== null"
                 @click="patchSelectedBook({ isPublic: !selectedBook.isPublic }, selectedBook.isPublic ? '已從公開書架下架' : '已上架至公開 3D 書架')"
               >
-                {{ selectedBook.isPublic ? '已公開上架（點此下架）' : '目前為私密（點此公開上架）' }}
+                {{ selectedBook.isPublic ? '已公開上架（點此下架）' : '目前為私密（點此公開）' }}
               </button>
             </div>
 
@@ -828,16 +650,16 @@ onMounted(() => {
           <div class="textures-grid">
             <div class="tex-card">
               <div class="tex-head">
-                <h3>封面／封底（Front &amp; Back）</h3>
+                <h3>封面／封底</h3>
                 <button
                   v-if="selectedBook.frontCoverUrl"
                   class="text-link"
                   type="button"
                   @click="patchSelectedBook({ clearFrontCover: true }, '已恢復內建皮革封面／封底')"
                 >
-                  恢復內建預設
+                  恢復預設
                 </button>
-                <span v-else class="preset-tag">內建預設</span>
+                <span v-else class="preset-tag">預設</span>
               </div>
               <div class="tex-preview portrait">
                 <img
@@ -847,22 +669,22 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('front', $event)">
-                <span>{{ busyPart === 'book-front' ? '上傳中…' : '單獨更換封面／封底圖' }}</span>
+                <span>{{ busyPart === 'book-front' ? '上傳中…' : '更換封面' }}</span>
               </label>
             </div>
 
             <div class="tex-card">
               <div class="tex-head">
-                <h3>書脊（Spine）</h3>
+                <h3>書脊</h3>
                 <button
                   v-if="selectedBook.spineImageUrl"
                   class="text-link"
                   type="button"
                   @click="patchSelectedBook({ clearSpineImage: true }, '已恢復內建皮革書脊')"
                 >
-                  恢復內建預設
+                  恢復預設
                 </button>
-                <span v-else class="preset-tag">內建預設</span>
+                <span v-else class="preset-tag">預設</span>
               </div>
               <div class="tex-preview spine">
                 <img
@@ -872,22 +694,22 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('spine', $event)">
-                <span>{{ busyPart === 'book-spine' ? '上傳中…' : '單獨更換書脊圖' }}</span>
+                <span>{{ busyPart === 'book-spine' ? '上傳中…' : '更換書脊' }}</span>
               </label>
             </div>
 
             <div class="tex-card">
               <div class="tex-head">
-                <h3>內頁紙張（Inner Page）</h3>
+                <h3>內頁紙張</h3>
                 <button
                   v-if="selectedBook.pageImageUrl"
                   class="text-link"
                   type="button"
                   @click="patchSelectedBook({ clearPageImage: true }, '已恢復預設內頁紙張')"
                 >
-                  恢復內建預設
+                  恢復預設
                 </button>
-                <span v-else class="preset-tag">內建預設</span>
+                <span v-else class="preset-tag">預設</span>
               </div>
               <div class="tex-preview portrait">
                 <img
@@ -897,7 +719,7 @@ onMounted(() => {
               </div>
               <label class="upload-btn">
                 <input type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" @change="onBookTextureFile('page', $event)">
-                <span>{{ busyPart === 'book-page' ? '上傳中…' : '單獨更換內頁紙張' }}</span>
+                <span>{{ busyPart === 'book-page' ? '上傳中…' : '更換內頁' }}</span>
               </label>
             </div>
           </div>
@@ -998,7 +820,31 @@ onMounted(() => {
 
 .book-list {
   display: grid;
-  gap: 0.55rem;
+  gap: 0.6rem;
+}
+
+.book-list-scroll {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  max-height: min(64vh, 560px);
+  overflow-y: auto;
+  padding-right: 0.35rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(229, 185, 107, 0.35) transparent;
+}
+
+.book-list-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.book-list-scroll::-webkit-scrollbar-thumb {
+  background: rgba(229, 185, 107, 0.32);
+  border-radius: 999px;
+}
+
+.book-list-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .add-preset-btn {
@@ -1119,8 +965,7 @@ onMounted(() => {
 }
 
 .meta-editor,
-.controls-grid,
-.prompt-builder {
+.controls-grid {
   display: grid;
   gap: 0.9rem;
   padding: 1rem;
@@ -1139,7 +984,7 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.9rem;
+  gap: 0.75rem;
 }
 
 .control-inline {
@@ -1148,24 +993,54 @@ onMounted(() => {
   gap: 0.65rem;
 }
 
-.meta-buttons,
-.preset-apply-row,
-.studio-launch,
-.output-actions {
+.meta-buttons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
-.danger-btn {
-  padding: 0.42rem 0.8rem;
-  border: 1px solid rgba(232, 140, 140, 0.45);
+.compact-btn {
+  padding: 0.38rem 0.78rem;
+  border: 1px solid var(--color-border);
   background: transparent;
-  color: #e8a4a4;
+  color: var(--color-heading);
   font: inherit;
   font-size: 0.82rem;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.compact-btn.on {
+  border-color: rgba(155, 224, 186, 0.5);
+  background: rgba(45, 90, 67, 0.28);
+  color: #9be0ba;
+}
+
+.compact-btn.primary {
+  border-color: #e5b96b;
+  background: #e5b96b;
+  color: #161513;
+}
+
+.compact-btn.danger {
+  border-color: rgba(232, 140, 140, 0.45);
+  color: #e8a4a4;
+}
+
+.compact-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.preset-select {
+  width: 100%;
+  padding: 0.42rem 0.6rem;
+  border: 1px solid var(--color-border);
+  background: #14161a;
+  color: var(--color-heading);
+  font: inherit;
+  font-size: 0.85rem;
 }
 
 .controls-grid {
@@ -1316,77 +1191,6 @@ onMounted(() => {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-}
-
-.builder-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.builder-head h3 {
-  margin: 0;
-  font-size: 1.05rem;
-}
-
-.builder-spec {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.84rem;
-}
-
-.style-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.chip-btn {
-  padding: 0.28rem 0.62rem;
-  border: 1px solid rgba(229, 185, 107, 0.35);
-  background: rgba(229, 185, 107, 0.06);
-  color: var(--color-heading);
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.chip-btn:hover {
-  border-color: #e5b96b;
-  background: rgba(229, 185, 107, 0.16);
-}
-
-.builder-fields {
-  display: grid;
-  gap: 0.65rem;
-}
-
-.prompt-output {
-  display: grid;
-  gap: 0.55rem;
-}
-
-.output-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.prompt-code {
-  margin: 0;
-  padding: 0.75rem 0.85rem;
-  border: 1px solid var(--color-border);
-  background: #101216;
-  color: #f4f1ea;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.82rem;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 @media (max-width: 860px) {

@@ -151,7 +151,7 @@ const page = ref(1)
 const totalPages = ref(1)
 const totalElements = ref(0)
 const isLoading = ref(false)
-const isLoadingMore = ref(false)
+let keywordTimer: number | undefined
 const isLoadingPending = ref(false)
 const reviewingId = ref<number | null>(null)
 const uploadStatus = ref('')
@@ -163,7 +163,27 @@ let requestSerial = 0
 const avatarSrc = computed(() => (avatarFailed.value ? '' : resolveThumbnailUrl(user.value?.avatarUrl)))
 const publicCount = computed(() => artworks.value.filter((item) => item.isPublic).length)
 const favoriteCount = computed(() => artworks.value.filter((item) => item.isFavorite).length)
-const hasMore = computed(() => page.value < totalPages.value)
+const paginationPages = computed<Array<number | 'ellipsis'>>(() => {
+  const total = totalPages.value
+  const current = page.value
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, idx) => idx + 1)
+  }
+  const items: Array<number | 'ellipsis'> = [1]
+  const start = Math.max(2, current - 1)
+  const end = Math.min(total - 1, current + 1)
+  if (start > 2) {
+    items.push('ellipsis')
+  }
+  for (let p = start; p <= end; p += 1) {
+    items.push(p)
+  }
+  if (end < total - 1) {
+    items.push('ellipsis')
+  }
+  items.push(total)
+  return items
+})
 const bioIsLong = computed(() => {
   const text = user.value?.bio || ''
   return text.length > 150 || text.split('\n').length > 3
@@ -171,7 +191,7 @@ const bioIsLong = computed(() => {
 
 const filteredArtworks = computed(() => {
   const needle = keyword.value.trim().toLowerCase()
-  const list = artworks.value.filter((item) => {
+  return artworks.value.filter((item) => {
     if (activeTab.value === 'FAVORITES' && !item.isFavorite) {
       return false
     }
@@ -199,10 +219,6 @@ const filteredArtworks = computed(() => {
       .toLowerCase()
     return haystack.includes(needle)
   })
-  if (sortOrder.value === 'OLDEST') {
-    return [...list].reverse()
-  }
-  return list
 })
 
 const masonryColumns = computed(() => {
@@ -263,27 +279,24 @@ function linkHost(raw: string): string {
   }
 }
 
-async function fetchArtworks(targetPage = 1, append = false) {
+async function fetchArtworks(targetPage = 1) {
   if (!token.value) {
     artworks.value = []
     totalElements.value = 0
     totalPages.value = 1
+    page.value = 1
     return
   }
   const serial = ++requestSerial
-  if (append) {
-    isLoadingMore.value = true
-  } else {
-    isLoading.value = true
-  }
+  isLoading.value = true
   errorMessage.value = ''
   try {
     const result = await listGallery(token.value, {
       page: targetPage,
       size: PAGE_SIZE,
-      keyword: '',
-      favoriteOnly: false,
-      sort: 'createdAt,desc',
+      keyword: keyword.value.trim(),
+      favoriteOnly: activeTab.value === 'FAVORITES',
+      sort: sortOrder.value === 'OLDEST' ? 'createdAt,asc' : 'createdAt,desc',
       sourceFilter: 'MY_AIGC',
     })
     if (serial !== requestSerial) {
@@ -292,13 +305,7 @@ async function fetchArtworks(targetPage = 1, append = false) {
     page.value = result.currentPage
     totalPages.value = Math.max(1, result.totalPages)
     totalElements.value = result.totalElements
-    if (append) {
-      const seen = new Set(artworks.value.map((item) => galleryKey(item)))
-      const additions = result.content.filter((item) => !seen.has(galleryKey(item)))
-      artworks.value = [...artworks.value, ...additions]
-    } else {
-      artworks.value = result.content
-    }
+    artworks.value = result.content
   } catch (error) {
     if (serial === requestSerial) {
       errorMessage.value = error instanceof Error ? error.message : '無法載入個人作品'
@@ -306,7 +313,6 @@ async function fetchArtworks(targetPage = 1, append = false) {
   } finally {
     if (serial === requestSerial) {
       isLoading.value = false
-      isLoadingMore.value = false
     }
   }
 }
@@ -467,7 +473,7 @@ async function onBatchDeleteRejected() {
     confirmBatchDeleteRejected.value = false
     confirmDeleteRejectedId.value = null
     showToast(`已徹底刪除 ${count} 件未通過作品`)
-    await fetchArtworks(1, false)
+    await fetchArtworks(1)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '批次刪除失敗'
   } finally {
@@ -475,12 +481,40 @@ async function onBatchDeleteRejected() {
   }
 }
 
-async function onLoadMore() {
-  if (!hasMore.value || isLoadingMore.value) {
+async function goToPage(target: number) {
+  const clamped = Math.max(1, Math.min(totalPages.value, target))
+  if (clamped === page.value || isLoading.value) {
     return
   }
-  await fetchArtworks(page.value + 1, true)
+  selectedIds.value = []
+  confirmBatchDeleteWorks.value = false
+  await fetchArtworks(clamped)
+  filterBarRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+watch([sortOrder, activeTab], ([nextSort, nextTab], [prevSort, prevTab]) => {
+  if (!token.value) {
+    return
+  }
+  if (nextSort !== prevSort || ((nextTab === 'WORKS' || nextTab === 'FAVORITES') && nextTab !== prevTab)) {
+    selectedIds.value = []
+    void fetchArtworks(1)
+  }
+})
+
+watch(keyword, () => {
+  if (!token.value) {
+    return
+  }
+  if (activeTab.value !== 'WORKS' && activeTab.value !== 'FAVORITES') {
+    return
+  }
+  window.clearTimeout(keywordTimer)
+  keywordTimer = window.setTimeout(() => {
+    selectedIds.value = []
+    void fetchArtworks(1)
+  }, 260)
+})
 
 function openArtwork(item: GalleryItem) {
   if (manageMode.value && activeTab.value !== 'PENDING' && activeTab.value !== 'REJECTED') {
@@ -542,7 +576,7 @@ async function runBatch(action: 'DELETE' | 'SET_PUBLIC' | 'SET_PRIVATE') {
     selectedIds.value = []
     confirmBatchDeleteWorks.value = false
     manageMode.value = false
-    await fetchArtworks(1, false)
+    await fetchArtworks(1)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '批次操作失敗'
   } finally {
@@ -613,7 +647,7 @@ async function onUpload(items: UploadArtworkEntry[]) {
         ? `已新增 ${uploaded} 件作品`
         : `已上傳 ${uploaded} 件作品，待管理員審核確認`,
     )
-    await fetchArtworks(1, false)
+    await fetchArtworks(1)
   }
   if (missingPrompts.length > 0) {
     missingPromptItems.value = missingPrompts
@@ -745,7 +779,7 @@ watch(
 watch(
   () => [token.value, isAdmin.value] as const,
   () => {
-    void fetchArtworks(1, false)
+    void fetchArtworks(1)
     void fetchCollections()
     if (isAdmin.value) {
       void fetchPending()
@@ -1370,11 +1404,40 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div v-if="hasMore && !isLoading" class="load-more-wrap">
-            <button class="outline-btn" type="button" :disabled="isLoadingMore" @click="onLoadMore">
-              {{ isLoadingMore ? '載入中…' : `載入更多（已顯示 ${artworks.length} / ${totalElements}）` }}
+          <nav v-if="totalPages > 1 && !isLoading" class="pagination-bar" aria-label="作品分頁">
+            <button
+              class="page-btn"
+              type="button"
+              :disabled="page <= 1"
+              @click="goToPage(page - 1)"
+            >
+              ← 上一頁
             </button>
-          </div>
+            <div class="page-numbers">
+              <template v-for="(entry, idx) in paginationPages" :key="`${entry}-${idx}`">
+                <span v-if="entry === 'ellipsis'" class="page-ellipsis" aria-hidden="true">…</span>
+                <button
+                  v-else
+                  class="page-num-btn"
+                  :class="{ active: entry === page }"
+                  type="button"
+                  :aria-current="entry === page ? 'page' : undefined"
+                  @click="goToPage(entry)"
+                >
+                  {{ entry }}
+                </button>
+              </template>
+            </div>
+            <button
+              class="page-btn"
+              type="button"
+              :disabled="page >= totalPages"
+              @click="goToPage(page + 1)"
+            >
+              下一頁 →
+            </button>
+            <span class="page-summary">第 {{ page }} / {{ totalPages }} 頁 · 共 {{ totalElements }} 件</span>
+          </nav>
         </template>
       </template>
     </section>
@@ -2645,10 +2708,69 @@ onUnmounted(() => {
   font-size: 0.8rem;
 }
 
-.load-more-wrap {
+.pagination-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
-  padding-top: 0.5rem;
+  gap: 0.55rem;
+  padding: 1.25rem 0 0.5rem;
+}
+
+.page-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.page-btn,
+.page-num-btn {
+  min-height: 36px;
+  padding: 0.35rem 0.78rem;
+  border: 1px solid rgba(30, 36, 32, 0.16);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #1e2420;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.page-num-btn {
+  min-width: 36px;
+  padding: 0.35rem 0.55rem;
+}
+
+.page-btn:hover:not(:disabled),
+.page-num-btn:hover:not(.active) {
+  border-color: #1e2420;
+  background: #f6f2ea;
+}
+
+.page-num-btn.active {
+  border-color: #1e2420;
+  background: #1e2420;
+  color: #fffdf8;
+}
+
+.page-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.page-ellipsis {
+  padding: 0 0.25rem;
+  color: #6b746e;
+  font-size: 0.85rem;
+}
+
+.page-summary {
+  margin-left: 0.35rem;
+  color: #6b746e;
+  font-size: 0.8rem;
 }
 
 /* Batch Floating Bar */

@@ -283,8 +283,8 @@ watch(active, (id) => {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #d8c4a8;
-  color: #3a2a1c;
+  background: #1f140d;
+  color: #f3e6d3;
   font-family: 'Cormorant Garamond', 'Noto Serif TC', 'Microsoft JhengHei', serif;
 }
 
@@ -316,7 +316,7 @@ watch(active, (id) => {
 .shelf-empty-note {
   margin: 0;
   padding: 3.4rem 1.5rem 1.1rem;
-  color: rgba(58, 42, 28, 0.65);
+  color: rgba(243, 230, 211, 0.72);
   font-size: 0.92rem;
   letter-spacing: 0.08em;
   text-align: center;
@@ -330,8 +330,8 @@ watch(active, (id) => {
   z-index: 4;
   height: 148px;
   background:
-    linear-gradient(90deg, rgba(90, 66, 42, 0.16), transparent 14%, transparent 86%, rgba(90, 66, 42, 0.16)),
-    linear-gradient(to top, rgba(216, 196, 168, 0.96) 40%, rgba(216, 196, 168, 0.62) 70%, rgba(216, 196, 168, 0));
+    linear-gradient(90deg, rgba(16, 9, 5, 0.35), transparent 14%, transparent 86%, rgba(16, 9, 5, 0.35)),
+    linear-gradient(to top, rgba(22, 13, 8, 0.94) 40%, rgba(22, 13, 8, 0.62) 72%, rgba(22, 13, 8, 0));
 }
 
 .catalogue::before,
@@ -347,12 +347,12 @@ watch(active, (id) => {
 
 .catalogue::before {
   left: 0;
-  background: linear-gradient(90deg, #d8c4a8, transparent);
+  background: linear-gradient(90deg, #160d08, transparent);
 }
 
 .catalogue::after {
   right: 0;
-  background: linear-gradient(270deg, #d8c4a8, transparent);
+  background: linear-gradient(270deg, #160d08, transparent);
 }
 
 .rail {
@@ -386,7 +386,7 @@ watch(active, (id) => {
   gap: 3px;
   border: 0;
   background: transparent;
-  color: rgba(58, 42, 28, 0.72);
+  color: rgba(243, 230, 211, 0.72);
   cursor: grab;
   font: inherit;
 }
@@ -427,11 +427,11 @@ watch(active, (id) => {
 
 .rail button.on,
 .rail button:hover {
-  color: #2b1c12;
+  color: #fff3df;
 }
 
 .rail button.on strong {
-  box-shadow: inset 0 -1px 0 #9a7342;
+  box-shadow: inset 0 -1px 0 #d8a862;
 }
 
 .reader-bar {

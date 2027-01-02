@@ -17,6 +17,27 @@ export type FolioRig = {
   dispose: () => void
 }
 
+function makeGutterCreaseTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 4
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, 0)
+    grad.addColorStop(0, 'rgba(18, 12, 8, 0)')
+    grad.addColorStop(0.32, 'rgba(18, 12, 8, 0.14)')
+    grad.addColorStop(0.5, 'rgba(18, 12, 8, 0.34)')
+    grad.addColorStop(0.68, 'rgba(18, 12, 8, 0.14)')
+    grad.addColorStop(1, 'rgba(18, 12, 8, 0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
 function paper(map: THREE.Texture | null) {
   return new THREE.MeshBasicMaterial({
     map,
@@ -119,13 +140,15 @@ export function createFolioRig(
   right.renderOrder = 3
   book.add(right)
 
+  const gutterTex = makeGutterCreaseTexture()
   const gutterMat = new THREE.MeshBasicMaterial({
-    color: 0xe7dcc6,
+    map: gutterTex,
+    transparent: true,
     side: THREE.FrontSide,
     toneMapped: false,
-    depthWrite: true,
+    depthWrite: false,
   })
-  const gutter = new THREE.Mesh(new THREE.PlaneGeometry(overlap * 1.15, pageH * 0.992), gutterMat)
+  const gutter = new THREE.Mesh(new THREE.PlaneGeometry(overlap * 4.5, pageH * 0.996), gutterMat)
   gutter.name = 'folio-gutter'
   gutter.position.set(spineX, stackPos.y, pageZ + 0.0008)
   gutter.renderOrder = 4
@@ -205,7 +228,8 @@ export function createFolioRig(
     leafHinge.visible = false
     right.visible = open && !flipping
     left.visible = open && hasLeftLeaf()
-    gutter.visible = open
+    gutterMat.opacity = 1
+    gutter.visible = open && hasLeftLeaf()
     setShellVisible(!open)
     hooks.onSpread?.(spread)
   }
@@ -217,7 +241,8 @@ export function createFolioRig(
     assign(rightMat, textureAt(leftIndex + 1))
     left.visible = open && hasLeftLeaf()
     right.visible = open
-    gutter.visible = open
+    gutterMat.opacity = 1
+    gutter.visible = open && hasLeftLeaf()
     leafHinge.visible = false
     restLeaf(0)
     primeLeaf(spread)
@@ -248,7 +273,7 @@ export function createFolioRig(
     open = next
     left.visible = next && hasLeftLeaf() && !flipping
     right.visible = next && !flipping
-    gutter.visible = next
+    gutter.visible = next && hasLeftLeaf()
     leafHinge.visible = next && flipping
     setShellVisible(!next)
   }
@@ -307,10 +332,18 @@ export function createFolioRig(
     restLeaf(0)
     primeLeaf(from)
     assign(rightMat, textureAt(leftIndex + 3))
-    left.visible = open && from >= INTRO_SPREAD_COUNT
+    const fromHasLeft = from >= INTRO_SPREAD_COUNT
+    const destHasLeft = dest >= INTRO_SPREAD_COUNT
+    left.visible = open && fromHasLeft
     right.visible = true
+    gutter.visible = open && (fromHasLeft || destHasLeft)
+    gutterMat.opacity = fromHasLeft ? 1 : 0
     leafHinge.visible = true
-    await animateLeaf(0, -Math.PI)
+    await animateLeaf(0, -Math.PI, (unit) => {
+      if (!fromHasLeft && destHasLeft) {
+        gutterMat.opacity = Math.min(1, unit * 1.4)
+      }
+    })
     flipping = false
     if (open) {
       settleSpread(dest)
@@ -347,10 +380,18 @@ export function createFolioRig(
     restLeaf(-Math.PI)
     primeLeaf(dest)
     assign(leftMat, textureAt(destLeft))
-    left.visible = true
+    const fromHasLeft = from >= INTRO_SPREAD_COUNT
+    const destHasLeft = dest >= INTRO_SPREAD_COUNT
+    left.visible = open && destHasLeft
     right.visible = true
+    gutter.visible = open && (fromHasLeft || destHasLeft)
+    gutterMat.opacity = fromHasLeft ? 1 : 0
     leafHinge.visible = true
-    await animateLeaf(-Math.PI, 0)
+    await animateLeaf(-Math.PI, 0, (unit) => {
+      if (fromHasLeft && !destHasLeft) {
+        gutterMat.opacity = Math.max(0, 1 - unit * 1.4)
+      }
+    })
     flipping = false
     if (open) {
       settleSpread(dest)
@@ -378,6 +419,7 @@ export function createFolioRig(
     setShellVisible(true)
     gutter.geometry.dispose()
     gutterMat.dispose()
+    gutterTex.dispose()
     blank.dispose()
   }
 

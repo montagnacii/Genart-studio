@@ -112,7 +112,7 @@ function remember<T extends THREE.Material | THREE.BufferGeometry | THREE.Textur
   return resource
 }
 
-const WALL = new THREE.Color(0xd8c4a8)
+const WALL = new THREE.Color(0x1f140d)
 const shelfBlend = {
   uWall: { value: WALL.clone() },
   uSide0: { value: 3.78 },
@@ -129,6 +129,11 @@ const shelfBlend = {
 let shelfOuter = 3.7
 let shelfLow = -0.1
 let shelfHigh = 1.82
+let responsiveTopCap: THREE.Mesh | null = null
+let responsiveUpperShelves: Array<{ yTop: number; group: THREE.Group }> = []
+let responsiveBay = 1.72
+let responsiveThick = 0.1
+let responsiveMidTop = 1.82
 
 function blendWood(material: THREE.MeshStandardMaterial) {
   material.transparent = false
@@ -209,6 +214,22 @@ function updateShelfBlend() {
   const halfH = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * baseDistance
   const halfW = halfH * camera.aspect
   const lookY = caseCenterY + 0.42
+  const viewTop = lookY + halfH
+  const topFace = Math.max(responsiveMidTop + responsiveBay * 0.96 + responsiveThick, viewTop - 0.46)
+  if (responsiveTopCap) {
+    responsiveTopCap.position.y = topFace - responsiveThick / 2
+  }
+  const firstUpperTop = responsiveMidTop + responsiveBay + responsiveThick
+  let hasUpperVisible = false
+  for (const tier of responsiveUpperShelves) {
+    const show = tier.yTop < topFace - responsiveThick * 1.5
+    tier.group.visible = show
+    if (show) {
+      hasUpperVisible = true
+    }
+  }
+  shelfHigh = topFace + 0.06
+  shelfBlend.uShelf2.value = hasUpperVisible ? firstUpperTop : topFace
   shelfBlend.uSide0.value = shelfOuter
   shelfBlend.uSide1.value = Math.min(shelfOuter + 4.4, Math.max(shelfOuter + 0.8, halfW * 0.9))
   shelfBlend.uLow0.value = shelfLow
@@ -316,19 +337,22 @@ function buildOak() {
   const inner = opening + tuck
   const outer = flank - tuck
 
-  const wall = wallWash()
-  const wallMap = remember(new THREE.CanvasTexture(wall))
-  wallMap.colorSpace = THREE.SRGBColorSpace
-  const wallMesh = new THREE.Mesh(
-    remember(new THREE.PlaneGeometry(22, 14)),
-    remember(new THREE.MeshBasicMaterial({ map: wallMap })),
+  const wallMap = remember(
+    new THREE.TextureLoader().load('/conservatory/books/textures/shelf-back.jpg', (tex) => {
+      tex.needsUpdate = true
+    }),
   )
-  wallMesh.position.set(0, 1.55, -1.62)
+  wallMap.colorSpace = THREE.SRGBColorSpace
+  wallMap.anisotropy = renderer?.capabilities.getMaxAnisotropy() ?? 4
+  const wallMesh = new THREE.Mesh(
+    remember(new THREE.PlaneGeometry(18, 16)),
+    remember(new THREE.MeshBasicMaterial({ map: wallMap, toneMapped: false, fog: false })),
+  )
+  wallMesh.position.set(0, 2.4, -1.62)
   scene.add(wallMesh)
 
-  const plankY = [-thick / 2, midTop - thick / 2]
   const wing = 5.6
-  for (const y of plankY) {
+  for (const y of [-thick / 2, midTop - thick / 2]) {
     addOak([inner * 2, thick, depth], [0, y, z], board)
     addOak([wing, thick, depth], [-(outer + wing / 2), y, z], board)
     addOak([wing, thick, depth], [outer + wing / 2, y, z], board)
@@ -347,41 +371,58 @@ function buildOak() {
 
   shelfTops[0] = 0
   shelfTops[1] = midTop
+  responsiveBay = bay
+  responsiveThick = thick
+  responsiveMidTop = midTop
   caseWidth = postCenter * 2 + 0.35
   caseHeight = topClear + 0.55
   caseCenterY = topClear * 0.46
 
-  const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
-  const aspect = Math.max(camera?.aspect ?? 1, 0.5)
-  const fit = Math.max((caseHeight * 0.5) / half, (caseWidth * 0.5) / (half * aspect)) * 1.12
-  const viewTop = caseCenterY + 0.42 + half * fit
-  const topFace = Math.max(midTop + bay * 0.96 + thick, viewTop - 0.46)
-  const topCenter = topFace - thick / 2
   const topSpan = (outer + wing) * 2
   const topDepth = depth + 0.04
-  addOak([topSpan, thick, topDepth], [0, topCenter, z + 0.02], topBoard)
+  const topCap = new THREE.Mesh(
+    remember(new RoundedBoxGeometry(topSpan, thick, topDepth, 3, 0.01)),
+    topBoard,
+  )
+  topCap.position.set(0, midTop + bay + thick / 2, z + 0.02)
+  topCap.castShadow = false
+  topCap.receiveShadow = true
+  scene.add(topCap)
+  responsiveTopCap = topCap
 
+  // 預先建立上方等距層板（供窄長視窗響應式顯示，寬螢幕時自動隱藏）
+  responsiveUpperShelves = []
+  for (let tier = 1; tier <= 4; tier += 1) {
+    const yTop = midTop + (bay + thick) * tier
+    const y = yTop - thick / 2
+    const group = new THREE.Group()
+    const centerMesh = new THREE.Mesh(remember(new RoundedBoxGeometry(inner * 2, thick, depth, 3, 0.01)), board)
+    centerMesh.position.set(0, y, z)
+    centerMesh.receiveShadow = true
+    const leftWing = new THREE.Mesh(remember(new RoundedBoxGeometry(wing, thick, depth, 3, 0.01)), board)
+    leftWing.position.set(-(outer + wing / 2), y, z)
+    leftWing.receiveShadow = true
+    const rightWing = new THREE.Mesh(remember(new RoundedBoxGeometry(wing, thick, depth, 3, 0.01)), board)
+    rightWing.position.set(outer + wing / 2, y, z)
+    rightWing.receiveShadow = true
+    group.add(centerMesh, leftWing, rightWing)
+    group.visible = false
+    scene.add(group)
+    responsiveUpperShelves.push({ yTop, group })
+  }
+
+  // 上半部立柱延伸足夠高度，超出頂板以上會由 uHigh0/uHigh1 平滑淡出至背景牆色
   const riseBottom = coreTop + gap
-  const cap = 0.7
-  const postTop = topFace + cap
-  const meetBottom = topFace - thick + tuck
-  const meetTop = topFace - tuck
-  const riseH = meetBottom - riseBottom
-  const riseY = (riseBottom + meetBottom) / 2
-  const capH = postTop - meetTop
-  const capY = (meetTop + postTop) / 2
+  const riseH = (bay + thick) * 5 + 1.2
+  const riseY = riseBottom + riseH / 2
   addOak([post, riseH, depth], [-postCenter, riseY, z], postMaterials(riseH))
   addOak([post, riseH, depth], [postCenter, riseY, z], postMaterials(riseH))
-  addOak([post, capH, depth], [-postCenter, capY, z], postMaterials(capH))
-  addOak([post, capH, depth], [postCenter, capY, z], postMaterials(capH))
 
   shelfOuter = flank
   shelfLow = coreBottom
-  shelfHigh = topFace + 0.06
   shelfBlend.uPost.value = postCenter
   shelfBlend.uShelf0.value = 0
   shelfBlend.uShelf1.value = midTop
-  shelfBlend.uShelf2.value = topFace
   restLook.set(0, caseCenterY, 0)
   frameCamera()
   return { innerL: -opening + 0.14, innerR: opening - 0.14 }
@@ -964,12 +1005,12 @@ onMounted(async () => {
   reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   scene = new THREE.Scene()
   scene.background = WALL
-  scene.fog = new THREE.Fog(0xd8c4a8, 18, 36)
+  scene.fog = new THREE.Fog(0x1f140d, 26, 52)
   camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 80)
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 0.98
+  renderer.toneMappingExposure = 1.0
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -981,10 +1022,10 @@ onMounted(async () => {
   renderer.toneMapping = capturedTone
   library.dispose()
   scene.environment = environment
-  scene.environmentIntensity = 0.22
+  scene.environmentIntensity = 0.28
 
-  scene.add(new THREE.AmbientLight(0xfff1e2, 0.16))
-  scene.add(new THREE.HemisphereLight(0xfff3e4, 0x5c3b24, 0.28))
+  scene.add(new THREE.AmbientLight(0xfff1e2, 0.3))
+  scene.add(new THREE.HemisphereLight(0xfff5e8, 0x6b472c, 0.42))
   const key = new THREE.DirectionalLight(0xffe0bc, 1.35)
   key.position.set(1.6, 5.2, 6.6)
   key.castShadow = true
@@ -1001,10 +1042,10 @@ onMounted(async () => {
   scene.add(key)
   scene.add(key.target)
   keyLight = key
-  const fill = new THREE.DirectionalLight(0xfff0d8, 0.28)
+  const fill = new THREE.DirectionalLight(0xfff0d8, 0.34)
   fill.position.set(-3.2, 2.2, 6.4)
   scene.add(fill)
-  const rim = new THREE.DirectionalLight(0xffe1b0, 0.18)
+  const rim = new THREE.DirectionalLight(0xffe1b0, 0.24)
   rim.position.set(-1.2, 3.4, -4.5)
   scene.add(rim)
 
@@ -1040,6 +1081,8 @@ onUnmounted(() => {
   releaseFolio()
   collectionBookCache.detachRenderer()
   clearShelfBooks()
+  responsiveTopCap = null
+  responsiveUpperShelves = []
   for (const resource of owned) {
     resource.dispose()
   }
